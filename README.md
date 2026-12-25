@@ -2,9 +2,11 @@
   <img src="Properties/Thumbnail.png" alt="MultiSkyLines II logo" />
 </p>
 
-# MS2 - MultiSkyLines II (v1.48 · CS2 1.7 Fork)
+# MS2 - MultiSkyLines II Continued (v1.48 · CS2 1.7 Fork)
 
 A real-time multiplayer resource trading mod for **Cities: Skylines II 1.7.0f1** (Unity 2022.3.62f2, Entities 1.3.10).
+
+- **Paradox Mods**: [MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)
 
 > Maintained fork of [apavarino/MultiSkyLinesII](https://github.com/apavarino/MultiSkyLinesII) (original author: **E3GE**), updated for CS2 1.7 compatibility and with completed resource transfer contracts, multi-client networking, upgraded HUD, and Traditional Chinese localization.
 
@@ -38,11 +40,11 @@ A real-time multiplayer resource trading mod for **Cities: Skylines II 1.7.0f1**
 
 ## Quick Start
 
-1. Build & deploy locally (see [Build](#build) below), or copy the built `MultiSkyLinesII` folder into:
+1. Subscribe to **[MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)** on Paradox Mods — or build & deploy locally (see [Build](#build) below) into:
    ```text
    %USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\MultiSkyLinesII
    ```
-   > **Note:** Do **not** subscribe to the outdated Paradox Mods `#135482` release at the same time to avoid conflicts.
+   > **Note:** Do **not** subscribe to the outdated Paradox Mods `#135482` release (or run a duplicate local copy) at the same time to avoid conflicts.
 2. Launch Cities: Skylines II (ensure local mods are enabled if using Skyve).
 3. Open **Options → MS2 - Multiplayer**, enable networking, choose **Host** or **Client**, set IP/Port (`25565`) and player name, and optionally switch language to **English / Français / 繁體中文**.
 4. Keep TCP port `25565` open and reachable for remote clients (use the host's LAN/public IP, not `127.0.0.1`).

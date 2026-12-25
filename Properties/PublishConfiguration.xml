@@ -1,12 +1,14 @@
 <Publish>
   <!--Id must be set in order to update existed mod. it is not required for publishing mod for the first time-->
-  <ModId Value="135482" />
+  <ModId Value="174115" />
   <!--Name of the mod to display to players-->
-  <DisplayName Value="MultiSkyLinesII" />
+  <DisplayName Value="MultiSkyLines II Continued" />
   <!--Short description of the mod-->
-  <ShortDescription Value="Multiplayer mod for City Skylines II" />
+  <ShortDescription Value="Multiplayer resource trading mod for Cities: Skylines II 1.7 (continued fork of MS2 by E3GE)" />
   <!--Long description of the mod. Loaded from Properties/LongDescription.md during build-->
-  <LongDescription># MS2 - MultiSkyLines II
+  <LongDescription># MS2 - MultiSkyLines II Continued
+
+&gt; Continued CS2 1.7 fork of **MS2 - MultiSkyLines II** (original author: **E3GE**, https://github.com/apavarino/MultiSkyLinesII).
 
 Bring your cities together with a real-time multiplayer resource trading experience for Cities: Skylines II 1.7.
 

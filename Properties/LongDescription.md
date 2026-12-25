@@ -1,4 +1,6 @@
-# MS2 - MultiSkyLines II
+# MS2 - MultiSkyLines II Continued
+
+> Continued CS2 1.7 fork of **MS2 - MultiSkyLines II** (original author: **E3GE**, https://github.com/apavarino/MultiSkyLinesII).
 
 Bring your cities together with a real-time multiplayer resource trading experience for Cities: Skylines II 1.7.
 
