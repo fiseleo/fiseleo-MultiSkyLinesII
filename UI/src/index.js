@@ -67,6 +67,8 @@ function resourceLabel(resource, ui) {
       return tr(ui, "resource_water", "Water");
     case 2:
       return tr(ui, "resource_sewage", "Sewage");
+    case 3:
+      return tr(ui, "resource_waste", "Waste");
     default:
       return tr(ui, "resource_unknown", "Unknown");
   }
@@ -103,6 +105,9 @@ function rate(resource, units) {
     if (Math.abs(mw) >= 1) return `${formatNumber(mw, 2)} MW/tick`;
     return `${formatNumber(kw, 2)} kW/tick`;
   }
+  if (resource === 3) {
+    return `${formatNumber(n, 0)} t/mo`;
+  }
   return `${formatNumber(n, 0)} m3/tick`;
 }
 
@@ -110,6 +115,7 @@ function getResourceMaxAvailable(state, resource) {
   if (!state) return 0;
   if (resource === 0) return Math.max(0, Number(state.elecProd || 0) - Number(state.elecCons || 0));
   if (resource === 1) return Math.max(0, Number(state.waterCap || 0) - Number(state.waterCons || 0));
+  if (resource === 3) return Math.max(0, Number(state.garbageProcCap || 0) - Number(state.garbageProd || 0));
   return Math.max(0, Number(state.sewCap || 0) - Number(state.sewCons || 0));
 }
 
@@ -304,10 +310,13 @@ function OverviewTab({ data, ui }) {
       React.createElement("span", { style: styles.statLabel }, `${label}`),
       React.createElement("span", { style: styles.statValue }, value)
     );
+  const localName = data.localName || "";
+  const snapshot = data.snapshot || {};
+  const visit = data.visit || {};
   const statusBannerText = !data.networkEnabled
     ? tr(ui, "status_disabled", "Network disabled (enable in Options -> MS2)")
     : data.mode === "Host"
-      ? `${tr(ui, "status_host_listening", "Hosting")} (${data.destination || "?"}) · ${tr(ui, "peers_count", "Peers")}: ${Number(data.connectedPeers || 0)}`
+      ? `${tr(ui, "status_host_listening", "Hosting")} (${data.lanEndpoint || data.destination || "?"}) · ${tr(ui, "peers_count", "Peers")}: ${Number(data.connectedPeers || 0)}`
       : data.clientConnected
         ? `${tr(ui, "status_client_connected", "Connected")} (${data.destination || "?"})`
         : `${tr(ui, "status_client_connecting", "Connecting...")} (${data.destination || "?"})`;
@@ -323,8 +332,55 @@ function OverviewTab({ data, ui }) {
     React.createElement(
       "div",
       { style: { ...styles.card, padding: "7rem 10rem", borderColor: data.networkEnabled ? "rgba(102,178,224,0.55)" : "rgba(235,154,45,0.65)" } },
-      React.createElement("div", { style: { ...styles.row, marginBottom: 0, alignItems: "center" } }, React.createElement("span", { style: { fontSize: "11rem" } }, statusBannerText), React.createElement("span", { style: styles.muted }, `v${data.version || "?"}`))
+      React.createElement(
+        "div",
+        { style: { ...styles.row, marginBottom: 0, alignItems: "center" } },
+        React.createElement("span", { style: { fontSize: "11rem" } }, statusBannerText),
+        React.createElement(
+          "div",
+          { style: { display: "flex", alignItems: "center", gap: "6rem" } },
+          data.passwordProtected ? React.createElement("span", { style: { ...styles.statusPill, borderColor: "rgba(235,180,65,0.7)", color: "#ffe3a8" } }, tr(ui, "password_protected", "PWD")) : null,
+          data.networkEnabled && data.mode === "Host" && data.lanEndpoint
+            ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("copyLanEndpoint") }, tr(ui, "copy_ip", "Copy IP"))
+            : null,
+          React.createElement("span", { style: styles.muted }, `v${data.version || "?"}`)
+        )
+      )
     ),
+    visit.status || visit.readySaveName
+      ? React.createElement(
+          "div",
+          { style: styles.infoCard },
+          React.createElement("div", { style: styles.row }, React.createElement("strong", null, visit.readySaveName ? `${tr(ui, "visit_ready", "City ready to visit:")} ${visit.readyPlayer || ""}` : visit.status), React.createElement("span", { style: styles.muted }, `${Number(visit.progress || 0)}%`)),
+          visit.readySaveName
+            ? React.createElement(
+                React.Fragment,
+                null,
+                React.createElement("div", { style: { fontSize: "10rem", color: "#cfe9fb", marginBottom: "6rem" } }, tr(ui, "visit_save_warning", "Tip: Save your own city first before loading a friend's city.")),
+                React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("loadVisitedCity") }, tr(ui, "load_visited_city", "Load Visited City"))
+              )
+            : null
+        )
+      : null,
+    snapshot.dataUrl
+      ? React.createElement(
+          "div",
+          { style: styles.card },
+          React.createElement(
+            "div",
+            { style: { ...styles.row, alignItems: "center" } },
+            React.createElement("strong", null, `${tr(ui, "snapshot_title", "Live City View")} — ${snapshot.player || "?"}`),
+            React.createElement(
+              "div",
+              { style: { display: "flex", gap: "6rem", alignItems: "center" } },
+              snapshot.time ? React.createElement("span", { style: styles.muted }, snapshot.time) : null,
+              React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("requestSnapshot", snapshot.player) }, tr(ui, "refresh_snapshot", "Refresh")),
+              React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("clearSnapshot") }, tr(ui, "close", "Close"))
+            )
+          ),
+          React.createElement("img", { src: snapshot.dataUrl, alt: snapshot.player || "city", style: { width: "100%", borderRadius: "8rem", border: "1rem solid rgba(127,173,214,0.35)" } })
+        )
+      : null,
     states.map((s, i) =>
       React.createElement(
         "div",
@@ -353,11 +409,19 @@ function OverviewTab({ data, ui }) {
         ),
         React.createElement(
           "div",
-          { style: { display: "flex", alignItems: "center", gap: "6rem", marginBottom: "6rem" } },
+          { style: { display: "flex", alignItems: "center", gap: "6rem", marginBottom: "6rem", flexWrap: "wrap" } },
           React.createElement("span", { style: styles.muted }, `${tr(ui, "border_connections", "Borders")}:`),
           borderPill(tr(ui, "resource_electricity", "Electricity"), !!s.borderElec),
           borderPill(tr(ui, "resource_water", "Water"), !!s.borderWater),
-          borderPill(tr(ui, "resource_sewage", "Sewage"), !!s.borderSew)
+          borderPill(tr(ui, "resource_sewage", "Sewage"), !!s.borderSew),
+          s.name && s.name !== localName
+            ? React.createElement(
+                "div",
+                { style: { display: "flex", gap: "6rem", marginLeft: "auto" } },
+                React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 8rem", fontSize: "10rem" }, onClick: () => safeTrigger("requestSnapshot", s.name) }, tr(ui, "view_city", "View City")),
+                React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 8rem", fontSize: "10rem" }, onClick: () => safeTrigger("requestVisit", s.name) }, tr(ui, "visit_city", "Visit 3D City"))
+              )
+            : null
         ),
         React.createElement(
           "div",
@@ -449,6 +513,7 @@ function ContractsTab({ data, ui }) {
   const appliedElec = Number(data.appliedElec || 0);
   const appliedWater = Number(data.appliedWater || 0);
   const appliedSewage = Number(data.appliedSewage || 0);
+  const appliedGarbage = Number(data.appliedGarbage || 0);
   const exchangeHubCount = Number(data.exchangeHubCount || 0);
 
   React.useEffect(() => {
@@ -468,7 +533,7 @@ function ContractsTab({ data, ui }) {
       .filter((c) => c && c.seller === localName && Number(c.resource) === Number(resource))
       .reduce((acc, c) => acc + Math.max(0, Number(c.unitsPerTick || 0)), 0);
   }, [contracts, localName, resource]);
-  const localAppliedForResource = resource === 0 ? appliedElec : resource === 1 ? appliedWater : appliedSewage;
+  const localAppliedForResource = resource === 0 ? appliedElec : resource === 1 ? appliedWater : resource === 3 ? appliedGarbage : appliedSewage;
   const alreadyAppliedOutgoing = Math.max(0, -localAppliedForResource);
   const unappliedOutgoing = Math.max(0, committedOutgoing - alreadyAppliedOutgoing);
   const maxAvailableRaw = getResourceMaxAvailable(localState, resource);
@@ -521,7 +586,8 @@ function ContractsTab({ data, ui }) {
         { style: { display: "flex", gap: "8rem", flexWrap: "wrap", fontSize: "10rem" } },
         React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_electricity", "Electricity")}: ${signedRate(0, appliedElec)}`),
         React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_water", "Water")}: ${signedRate(1, appliedWater)}`),
-        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_sewage", "Sewage")}: ${signedRate(2, appliedSewage)}`)
+        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_sewage", "Sewage")}: ${signedRate(2, appliedSewage)}`),
+        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_waste", "Waste")}: ${signedRate(3, appliedGarbage)}`)
       )
     ),
     React.createElement(
@@ -622,7 +688,7 @@ function ContractsTab({ data, ui }) {
         React.createElement(
           "div",
           { style: { display: "flex", gap: "8rem" } },
-          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => setResource((resource + 1) % 3) }, tr(ui, "change_resource", "Change resource")),
+          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => setResource((resource + 1) % 4) }, tr(ui, "change_resource", "Change resource")),
           React.createElement("button", { type: "button", style: styles.actionBtn, onClick: cycleTargetBuyer, disabled: remotePlayers.length === 0 }, tr(ui, "change_target", "Change target"))
         ),
         React.createElement("input", {
@@ -707,6 +773,60 @@ function DebugTab({ data, ui }) {
   );
 }
 
+function ChatTab({ data, ui }) {
+  const messages = Array.isArray(data.chat) ? data.chat : [];
+  const [draft, setDraft] = React.useState("");
+  const send = React.useCallback(() => {
+    const trimmed = String(draft || "").trim();
+    if (!trimmed) return;
+    safeTrigger("sendChat", trimmed);
+    setDraft("");
+  }, [draft]);
+
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(
+      "div",
+      { style: { ...styles.card, minHeight: "300rem", maxHeight: "340rem", overflowY: "auto" } },
+      messages.length === 0
+        ? React.createElement("div", { style: styles.muted }, tr(ui, "no_chat", "No messages yet."))
+        : messages.map((m, i) =>
+            React.createElement(
+              "div",
+              { key: `chat-${i}`, style: { marginBottom: "6rem", fontSize: "11rem", color: m.isSystem ? "#ffe3a8" : "#e6f1ff" } },
+              React.createElement("span", { style: { ...styles.muted, marginRight: "6rem" } }, m.time || ""),
+              React.createElement("strong", { style: { marginRight: "6rem", color: m.isSystem ? "#ffcb6b" : "#8fd0ff" } }, `${m.sender || "?"}:`),
+              React.createElement("span", null, m.text || "")
+            )
+          )
+    ),
+    React.createElement(
+      "div",
+      { style: { ...styles.card, display: "flex", gap: "8rem", alignItems: "center" } },
+      React.createElement("input", {
+        type: "text",
+        value: draft,
+        placeholder: tr(ui, "chat_placeholder", "Type a message..."),
+        onChange: (e) => setDraft(e.target.value || ""),
+        onKeyDown: (e) => {
+          if (e.key === "Enter") send();
+        },
+        style: {
+          flex: "1 1 auto",
+          border: "1rem solid rgba(126,170,209,0.45)",
+          borderRadius: "7rem",
+          background: "rgba(18,30,44,0.85)",
+          color: "#e6f1ff",
+          padding: "5rem 8rem",
+          fontSize: "12rem"
+        }
+      }),
+      React.createElement("button", { type: "button", style: styles.actionBtn, onClick: send }, tr(ui, "send", "Send"))
+    )
+  );
+}
+
 function MultiplayerPanel() {
   const visible = useValue(visible$);
   const payloadText = useValue(payload$);
@@ -721,6 +841,7 @@ function MultiplayerPanel() {
 
   let content = React.createElement(OverviewTab, { data, ui });
   if (tab === "contracts") content = React.createElement(ContractsTab, { data, ui });
+  if (tab === "chat") content = React.createElement(ChatTab, { data, ui });
   if (tab === "debug") content = React.createElement(DebugTab, { data, ui });
 
   return React.createElement(
@@ -747,6 +868,7 @@ function MultiplayerPanel() {
         { style: styles.tabs },
         React.createElement(TabButton, { label: tr(ui, "tab_overview", "Players"), active: tab === "overview", onClick: () => setTab("overview") }),
         React.createElement(TabButton, { label: tr(ui, "tab_contracts", "Contracts"), active: tab === "contracts", onClick: () => setTab("contracts") }),
+        React.createElement(TabButton, { label: tr(ui, "tab_chat", "Chat"), active: tab === "chat", onClick: () => setTab("chat") }),
         React.createElement(TabButton, { label: tr(ui, "tab_debug", "Debug"), active: tab === "debug", onClick: () => setTab("debug") })
       ),
       React.createElement("div", { style: styles.content }, content)

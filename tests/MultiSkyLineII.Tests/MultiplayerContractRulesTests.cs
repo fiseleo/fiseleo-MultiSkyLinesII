@@ -233,4 +233,30 @@ public class MultiplayerContractRulesTests
         Assert.Equal(-25, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.FreshWater, state));
         Assert.Equal(60, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.Sewage, state));
     }
+
+    [Fact]
+    public void Garbage_Contract_Surplus_Infrastructure_And_Transfer_Works()
+    {
+        var seller = new MultiplayerResourceState
+        {
+            GarbageProduction = 100,
+            GarbageProcessingCapacity = 250,
+            GarbageProcessed = 100
+        };
+        var buyer = new MultiplayerResourceState
+        {
+            GarbageProduction = 200,
+            GarbageProcessingCapacity = 50,
+            GarbageProcessed = 50
+        };
+
+        Assert.True(MultiplayerContractRules.CanUseTransferInfrastructure(seller, MultiplayerContractResource.Garbage));
+        Assert.True(MultiplayerContractRules.CanUseTransferInfrastructure(buyer, MultiplayerContractResource.Garbage));
+        Assert.Equal(150, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.Garbage, seller));
+
+        MultiplayerContractRules.ApplyResourceTransfer(MultiplayerContractResource.Garbage, ref seller, ref buyer, 80);
+
+        Assert.Equal(170, seller.GarbageProcessingCapacity);
+        Assert.Equal(130, buyer.GarbageProcessed);
+    }
 }

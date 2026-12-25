@@ -1,6 +1,8 @@
-- Add real ECS `MultiplayerUtilityTransferSystem` running before `ElectricityFlowSystem` to apply Electricity, Water, and Sewage contract deltas reliably every simulation tick
-- Configure `MS2 Exchange Hub` prefab with `PowerPlant` (removing `Battery`) so placed hubs inject imported electricity cleanly into the power grid
-- Fix multi-client hosting (`HostClientSession` per client instead of overwriting a single `_client`) and prevent historical settlement replay on reconnect
-- Fix public proposal `BuyerPlayer` parsing, add seller proposal withdrawal, add host-to-client `NOTICE` feedback, and fix deficit seller settlement checks
-- Upgrade HUD with session status banner, simulation date/speed badge, border connection indicators, targeted buyer selector, live ECS transfer telemetry, delivery status, and full `en-US` / `fr-FR` / `zh-HANT` localization
-- Update compatibility for Cities: Skylines II 1.7.0f1 (Entities 1.3.10) and fix UI module banner / `hasCSS` export
+- Fix Paradox Mods localization path so Traditional Chinese (`zh-HANT`) and French (`fr-FR`) load reliably from `.cache/Mods/pdx_mods/174115_*/Localization/`
+- Remove periodic assembly-scanning garbage reflection fallback to eliminate 150-230ms frame hitches
+- Add **Garbage / Waste Processing** contracts (completing all 4 utilities: Electricity, Water, Sewage, Waste)
+- Add optional **Room Password** (`AUTH`) protection for hosted rooms
+- Show Host **LAN IP** in the HUD with one-click **Copy IP** button
+- Add real-time **Chat** tab and system trade event feed
+- Add **View City** (live aerial JPEG snapshot) and **Visit 3D City** (chunked `.cok` save transfer + one-click load) with `Allow City Snapshots and Visits` toggle
+- Add Paradox Mods store screenshots

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Linq;
 using System.Text;
@@ -26,6 +27,34 @@ namespace MultiSkyLineII
             public readonly ConcurrentQueue<string> Outbound = new ConcurrentQueue<string>();
             public long MinSettlementId;
             public string RemotePlayerName;
+            public bool IsAuthenticated;
+        }
+
+        public sealed class ChatEntry
+        {
+            public string Timestamp;
+            public string Sender;
+            public string Message;
+            public bool IsSystem;
+        }
+
+        public sealed class SnapshotView
+        {
+            public int Seq;
+            public string Player;
+            public string Time;
+            public string Base64Jpeg;
+        }
+
+        private sealed class IncomingVisitTransfer
+        {
+            public string TransferId;
+            public string FromPlayer;
+            public string SaveName;
+            public long TotalBytes;
+            public int TotalChunks;
+            public string[] Chunks;
+            public int ReceivedChunks;
         }
 
         private readonly Dictionary<string, MultiplayerResourceState> _remoteStates = new Dictionary<string, MultiplayerResourceState>(StringComparer.OrdinalIgnoreCase);
@@ -36,7 +65,21 @@ namespace MultiSkyLineII
         private readonly Dictionary<string, int> _contractFailureCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentQueue<string> _outboundMessages = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<string> _remoteNotices = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<(string Requester, string Target)> _pendingLocalSnapCaptures = new ConcurrentQueue<(string, string)>();
+        private readonly ConcurrentQueue<(string Requester, string Target)> _pendingLocalVisitExports = new ConcurrentQueue<(string, string)>();
+        private readonly List<ChatEntry> _chatMessages = new List<ChatEntry>();
+        private readonly Dictionary<string, IncomingVisitTransfer> _incomingVisits = new Dictionary<string, IncomingVisitTransfer>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _visitRelayTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private volatile bool _clientConnected;
+        private bool _visitExportInProgress;
+        private string _roomPassword = string.Empty;
+        private bool _allowCityVisits = true;
+        private SnapshotView _latestSnapshot = new SnapshotView();
+        private int _snapshotSeq;
+        private string _visitStatusText = string.Empty;
+        private int _visitProgressPercent;
+        private string _readyVisitSaveName = string.Empty;
+        private string _readyVisitPlayerName = string.Empty;
         private readonly List<string> _debugLog = new List<string>();
         private readonly List<SettlementEvent> _settlementHistory = new List<SettlementEvent>();
         private MultiplayerResourceState? _authoritativeLocalState;
@@ -82,9 +125,216 @@ namespace MultiSkyLineII
                 }
             }
         }
+        public bool IsPasswordProtected => !string.IsNullOrEmpty(_roomPassword);
+        public string LocalLanEndpoint => $"{ResolveBestLanIPv4()}:{_configuredPort}";
         public string DestinationEndpoint => IsHost
             ? $"{_configuredBindAddress}:{_configuredPort}"
             : $"{_configuredServerAddress}:{_configuredPort}";
+
+        public string VisitStatusText { get { lock (_sync) return _visitStatusText; } }
+        public int VisitProgressPercent { get { lock (_sync) return _visitProgressPercent; } }
+        public string ReadyVisitSaveName { get { lock (_sync) return _readyVisitSaveName; } }
+        public string ReadyVisitPlayerName { get { lock (_sync) return _readyVisitPlayerName; } }
+
+        public SnapshotView GetLatestSnapshot()
+        {
+            lock (_sync)
+            {
+                return new SnapshotView
+                {
+                    Seq = _latestSnapshot.Seq,
+                    Player = _latestSnapshot.Player,
+                    Time = _latestSnapshot.Time,
+                    Base64Jpeg = _latestSnapshot.Base64Jpeg
+                };
+            }
+        }
+
+        public void ClearSnapshot()
+        {
+            lock (_sync)
+            {
+                _latestSnapshot = new SnapshotView();
+            }
+        }
+
+        public IReadOnlyList<ChatEntry> GetChatMessages()
+        {
+            lock (_sync)
+            {
+                return _chatMessages.ToList();
+            }
+        }
+
+        public void SendChatMessage(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            var trimmed = text.Trim();
+            if (trimmed.Length > 240)
+            {
+                trimmed = trimmed.Substring(0, 240);
+            }
+
+            var sender = NormalizePlayerName(GetLocalState().Name);
+            if (IsHost)
+            {
+                AppendAndBroadcastChat(sender, trimmed, isSystem: false);
+            }
+            else
+            {
+                _outboundMessages.Enqueue(MultiplayerProtocolCodec.SerializeChat(sender, trimmed, isSystem: false));
+                AddDebugLog($"TX CHAT: {trimmed}");
+            }
+        }
+
+        private void AppendAndBroadcastChat(string sender, string message, bool isSystem)
+        {
+            var entry = new ChatEntry
+            {
+                Timestamp = DateTime.Now.ToString("HH:mm"),
+                Sender = NormalizePlayerName(sender),
+                Message = message ?? string.Empty,
+                IsSystem = isSystem
+            };
+            var serialized = MultiplayerProtocolCodec.SerializeChat(entry.Sender, entry.Message, entry.IsSystem);
+            lock (_sync)
+            {
+                AppendChatInternal(entry);
+                if (IsHost)
+                {
+                    BroadcastToAuthenticated(serialized);
+                }
+            }
+        }
+
+        private void AppendChatInternal(ChatEntry entry)
+        {
+            _chatMessages.Add(entry);
+            if (_chatMessages.Count > 60)
+            {
+                _chatMessages.RemoveAt(0);
+            }
+        }
+
+        private void BroadcastToAuthenticated(string line)
+        {
+            for (var i = 0; i < _hostSessions.Count; i++)
+            {
+                if (_hostSessions[i].IsAuthenticated)
+                {
+                    _hostSessions[i].Outbound.Enqueue(line);
+                }
+            }
+        }
+
+        private void RouteOrHandle(string targetPlayer, string message, Action handleLocal)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(targetPlayer, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                handleLocal?.Invoke();
+                return;
+            }
+
+            if (IsHost)
+            {
+                HostClientSession targetSession = null;
+                lock (_sync)
+                {
+                    targetSession = _hostSessions.FirstOrDefault(s =>
+                        s.IsAuthenticated &&
+                        string.Equals(s.RemotePlayerName, targetPlayer, StringComparison.OrdinalIgnoreCase));
+                }
+                if (targetSession != null)
+                {
+                    targetSession.Outbound.Enqueue(message);
+                }
+                else
+                {
+                    _remoteNotices.Enqueue($"Player '{targetPlayer}' is not connected.");
+                }
+            }
+            else
+            {
+                _outboundMessages.Enqueue(message);
+            }
+        }
+
+        public void RequestCitySnapshot(string targetPlayer)
+        {
+            if (string.IsNullOrWhiteSpace(targetPlayer))
+                return;
+
+            var requester = NormalizePlayerName(GetLocalState().Name);
+            var target = NormalizePlayerName(targetPlayer);
+            var msg = MultiplayerProtocolCodec.SerializeSnapRequest(requester, target);
+            RouteOrHandle(target, msg, () => _pendingLocalSnapCaptures.Enqueue((requester, target)));
+            AddDebugLog($"Requested city snapshot from {target}");
+        }
+
+        public void RequestCityVisit(string targetPlayer)
+        {
+            if (string.IsNullOrWhiteSpace(targetPlayer))
+                return;
+
+            var requester = NormalizePlayerName(GetLocalState().Name);
+            var target = NormalizePlayerName(targetPlayer);
+            lock (_sync)
+            {
+                _visitStatusText = $"Requesting 3D city from {target}...";
+                _visitProgressPercent = 5;
+            }
+            var msg = MultiplayerProtocolCodec.SerializeVisitRequest(requester, target);
+            RouteOrHandle(target, msg, () => _pendingLocalVisitExports.Enqueue((requester, target)));
+            AddDebugLog($"Requested 3D city visit from {target}");
+        }
+
+        private static string ResolveBestLanIPv4()
+        {
+            try
+            {
+                string fallback = null;
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                        continue;
+
+                    var props = ni.GetIPProperties();
+                    foreach (var addr in props.UnicastAddresses)
+                    {
+                        if (addr.Address.AddressFamily != AddressFamily.InterNetwork)
+                            continue;
+                        if (IPAddress.IsLoopback(addr.Address))
+                            continue;
+
+                        var ipStr = addr.Address.ToString();
+                        if (ipStr.StartsWith("169.254.", StringComparison.Ordinal))
+                            continue;
+
+                        if (ipStr.StartsWith("192.168.", StringComparison.Ordinal) ||
+                            ipStr.StartsWith("10.", StringComparison.Ordinal) ||
+                            ipStr.StartsWith("100.", StringComparison.Ordinal) ||
+                            ipStr.StartsWith("172.", StringComparison.Ordinal))
+                        {
+                            return ipStr;
+                        }
+
+                        if (fallback == null)
+                        {
+                            fallback = ipStr;
+                        }
+                    }
+                }
+                return fallback ?? "127.0.0.1";
+            }
+            catch
+            {
+                return "127.0.0.1";
+            }
+        }
 
         public bool TryDequeueRemoteNotice(out string notice)
         {
@@ -152,6 +402,8 @@ namespace MultiSkyLineII
             _configuredBindAddress = string.IsNullOrWhiteSpace(settings.BindAddress) ? "0.0.0.0" : settings.BindAddress.Trim();
             _configuredServerAddress = string.IsNullOrWhiteSpace(settings.ServerAddress) ? "127.0.0.1" : settings.ServerAddress.Trim();
             _configuredPort = settings.Port;
+            _roomPassword = settings.RoomPassword ?? string.Empty;
+            _allowCityVisits = settings.AllowCityVisits;
 
             if (!settings.HostMode &&
                 (string.Equals(settings.ServerAddress, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
@@ -252,6 +504,14 @@ namespace MultiSkyLineII
                 _contractEffectiveUnits.Clear();
                 _contractFailureCounts.Clear();
                 _settlementHistory.Clear();
+                _chatMessages.Clear();
+                _incomingVisits.Clear();
+                _visitRelayTargets.Clear();
+                _latestSnapshot = new SnapshotView();
+                _visitStatusText = string.Empty;
+                _visitProgressPercent = 0;
+                _readyVisitSaveName = string.Empty;
+                _readyVisitPlayerName = string.Empty;
                 _authoritativeLocalState = null;
                 _hasMainThreadLocalState = false;
                 _pendingLocalMoneyDelta = 0;
@@ -260,6 +520,8 @@ namespace MultiSkyLineII
                 _clientConnected = false;
                 while (_outboundMessages.TryDequeue(out _)) { }
                 while (_remoteNotices.TryDequeue(out _)) { }
+                while (_pendingLocalSnapCaptures.TryDequeue(out _)) { }
+                while (_pendingLocalVisitExports.TryDequeue(out _)) { }
                 MultiplayerUtilityTransferSystem.ResetTargets();
                 IsHost = false;
                 AddDebugLog("Network stopped.");
@@ -292,7 +554,8 @@ namespace MultiSkyLineII
                         session = new HostClientSession
                         {
                             Client = accepted,
-                            MinSettlementId = _nextSettlementEventId - 1
+                            MinSettlementId = _nextSettlementEventId - 1,
+                            IsAuthenticated = string.IsNullOrEmpty(_roomPassword)
                         };
                         _hostSessions.Add(session);
                     }
@@ -385,6 +648,11 @@ namespace MultiSkyLineII
                 using (var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true))
                 using (var writer = new StreamWriter(stream, Encoding.UTF8, 1024, true) { AutoFlush = true })
                 {
+                    if (!IsHost && !string.IsNullOrEmpty(_roomPassword))
+                    {
+                        await writer.WriteLineAsync(MultiplayerProtocolCodec.SerializeAuth(_roomPassword)).ConfigureAwait(false);
+                        AddDebugLog("TX AUTH");
+                    }
                     await writer.WriteLineAsync(SerializeState(GetLocalState())).ConfigureAwait(false);
                     AddDebugLog("TX STATE (initial)");
                     Task<string> pendingReadTask = null;
@@ -409,6 +677,36 @@ namespace MultiSkyLineII
                                 ModDiagnostics.Info("Peer disconnected.");
                                 AddDebugLog("Peer disconnected (EOF).");
                                 break;
+                            }
+
+                            if (IsHost && hostSession != null && !hostSession.IsAuthenticated)
+                            {
+                                if (MultiplayerProtocolCodec.TryParseAuth(line, out var suppliedPwd))
+                                {
+                                    if (string.Equals(suppliedPwd, _roomPassword, StringComparison.Ordinal))
+                                    {
+                                        hostSession.IsAuthenticated = true;
+                                        hostSession.Outbound.Enqueue(SerializeNotice("Authenticated."));
+                                        AddDebugLog($"Peer authenticated: {client.Client.RemoteEndPoint}");
+                                    }
+                                    else
+                                    {
+                                        await writer.WriteLineAsync(SerializeNotice("Invalid room password.")).ConfigureAwait(false);
+                                        AddDebugLog($"Peer rejected (bad password): {client.Client.RemoteEndPoint}");
+                                        break;
+                                    }
+                                }
+                                else if (TryParsePingRequest(line, out var authPingId))
+                                {
+                                    await writer.WriteLineAsync(SerializePingResponse(authPingId)).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    await writer.WriteLineAsync(SerializeNotice("Room password required.")).ConfigureAwait(false);
+                                    AddDebugLog($"Peer rejected (missing AUTH): {client.Client.RemoteEndPoint}");
+                                    break;
+                                }
+                                continue;
                             }
 
                             if (TryParsePingRequest(line, out var pingReqId))
@@ -522,6 +820,54 @@ namespace MultiSkyLineII
                                 {
                                     _remoteNotices.Enqueue(notice);
                                 }
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseChat(line, out var chatMsg))
+                            {
+                                if (IsHost)
+                                {
+                                    AppendAndBroadcastChat(chatMsg.Sender, chatMsg.Message, chatMsg.IsSystem);
+                                }
+                                else
+                                {
+                                    lock (_sync)
+                                    {
+                                        AppendChatInternal(new ChatEntry
+                                        {
+                                            Timestamp = DateTime.Now.ToString("HH:mm"),
+                                            Sender = chatMsg.Sender,
+                                            Message = chatMsg.Message,
+                                            IsSystem = chatMsg.IsSystem
+                                        });
+                                    }
+                                }
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseSnapRequest(line, out var snapRequester, out var snapTarget))
+                            {
+                                HandleSnapRequestMessage(snapRequester, snapTarget);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseSnapData(line, out var snapFrom, out var snapTo, out var snapB64))
+                            {
+                                HandleSnapDataMessage(snapFrom, snapTo, snapB64);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitRequest(line, out var visitRequester, out var visitTarget))
+                            {
+                                HandleVisitRequestMessage(visitRequester, visitTarget);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitStart(line, out var visitStart))
+                            {
+                                HandleVisitStartMessage(visitStart);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitChunk(line, out var visitChunk))
+                            {
+                                HandleVisitChunkMessage(visitChunk);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitEnd(line, out var visitEndId, out var visitEndFrom, out var visitEndTo))
+                            {
+                                HandleVisitEndMessage(visitEndId, visitEndFrom, visitEndTo);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitError(line, out var visitErrFrom, out var visitErrTo, out var visitErrReason))
+                            {
+                                HandleVisitErrorMessage(visitErrFrom, visitErrTo, visitErrReason);
                             }
                             else if (IsHost && TryParseContractRequest(line, out var proposal))
                             {
@@ -657,12 +1003,15 @@ namespace MultiSkyLineII
 
                             if (IsHost)
                             {
-                                var minSettlementId = hostSession != null ? hostSession.MinSettlementId : 0L;
-                                await writer.WriteLineAsync(SerializeSnapshot()).ConfigureAwait(false);
-                                await writer.WriteLineAsync(SerializeContracts()).ConfigureAwait(false);
-                                await writer.WriteLineAsync(SerializeProposals()).ConfigureAwait(false);
-                                await writer.WriteLineAsync(SerializeSettlements(minSettlementId)).ConfigureAwait(false);
-                                AddDebugLog("TX LIST/CONTRACTS/PROPOSALS/SETTLES");
+                                if (hostSession == null || hostSession.IsAuthenticated)
+                                {
+                                    var minSettlementId = hostSession != null ? hostSession.MinSettlementId : 0L;
+                                    await writer.WriteLineAsync(SerializeSnapshot()).ConfigureAwait(false);
+                                    await writer.WriteLineAsync(SerializeContracts()).ConfigureAwait(false);
+                                    await writer.WriteLineAsync(SerializeProposals()).ConfigureAwait(false);
+                                    await writer.WriteLineAsync(SerializeSettlements(minSettlementId)).ConfigureAwait(false);
+                                    AddDebugLog("TX LIST/CONTRACTS/PROPOSALS/SETTLES");
+                                }
                             }
                             else
                             {
@@ -773,6 +1122,7 @@ namespace MultiSkyLineII
             var targetElectricityCapacityDelta = 0;
             var targetWaterCapacityDelta = 0;
             var targetSewageCapacityDelta = 0;
+            var targetGarbageCapacityDelta = 0;
             lock (_sync)
             {
                 if (IsHost)
@@ -784,6 +1134,7 @@ namespace MultiSkyLineII
                 targetElectricityCapacityDelta = GetLocalTargetCapacityDelta(localPlayerName, MultiplayerContractResource.Electricity);
                 targetWaterCapacityDelta = GetLocalTargetCapacityDelta(localPlayerName, MultiplayerContractResource.FreshWater);
                 targetSewageCapacityDelta = GetLocalTargetCapacityDelta(localPlayerName, MultiplayerContractResource.Sewage);
+                targetGarbageCapacityDelta = GetLocalTargetCapacityDelta(localPlayerName, MultiplayerContractResource.Garbage);
             }
 
             if (pendingDelta != 0)
@@ -805,7 +1156,10 @@ namespace MultiSkyLineII
             MultiplayerUtilityTransferSystem.SetTargets(
                 targetElectricityCapacityDelta,
                 targetWaterCapacityDelta,
-                targetSewageCapacityDelta);
+                targetSewageCapacityDelta,
+                targetGarbageCapacityDelta);
+
+            ProcessPendingCityVisitRequestsOnMainThread(localPlayerName);
 
             var state = _localStateProvider();
             lock (_sync)
@@ -1364,6 +1718,322 @@ namespace MultiSkyLineII
         private int GetLocalTargetCapacityDelta(string localPlayerName, MultiplayerContractResource resource)
         {
             return MultiplayerContractRules.GetLocalTargetCapacityDelta(_contracts, localPlayerName, resource, NormalizePlayerName);
+        }
+
+        private void HandleSnapRequestMessage(string requester, string target)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(target, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingLocalSnapCaptures.Enqueue((requester, target));
+                return;
+            }
+            if (IsHost)
+            {
+                var relay = MultiplayerProtocolCodec.SerializeSnapRequest(requester, target);
+                RouteOrHandle(target, relay, () => _pendingLocalSnapCaptures.Enqueue((requester, target)));
+            }
+        }
+
+        private void HandleSnapDataMessage(string from, string to, string base64Jpeg)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(to, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_sync)
+                {
+                    _snapshotSeq++;
+                    _latestSnapshot = new SnapshotView
+                    {
+                        Seq = _snapshotSeq,
+                        Player = from,
+                        Time = DateTime.Now.ToString("HH:mm:ss"),
+                        Base64Jpeg = base64Jpeg
+                    };
+                }
+                _remoteNotices.Enqueue($"Snapshot received from {from}.");
+                return;
+            }
+            if (IsHost)
+            {
+                var relay = MultiplayerProtocolCodec.SerializeSnapData(from, to, base64Jpeg);
+                RouteOrHandle(to, relay, null);
+            }
+        }
+
+        private void HandleVisitRequestMessage(string requester, string target)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(target, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingLocalVisitExports.Enqueue((requester, target));
+                return;
+            }
+            if (IsHost)
+            {
+                var relay = MultiplayerProtocolCodec.SerializeVisitRequest(requester, target);
+                RouteOrHandle(target, relay, () => _pendingLocalVisitExports.Enqueue((requester, target)));
+            }
+        }
+
+        private void HandleVisitStartMessage(MultiplayerProtocolCodec.VisitStartMessage start)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(start.ToPlayer, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                if (start.TotalChunks <= 0 || start.TotalChunks > 2048 || start.TotalBytes > CityVisitService.MaxVisitSaveBytes)
+                {
+                    lock (_sync)
+                    {
+                        _visitStatusText = "Visit save rejected (invalid size).";
+                        _visitProgressPercent = 0;
+                    }
+                    return;
+                }
+                lock (_sync)
+                {
+                    _incomingVisits[start.TransferId] = new IncomingVisitTransfer
+                    {
+                        TransferId = start.TransferId,
+                        FromPlayer = start.FromPlayer,
+                        SaveName = start.SaveName,
+                        TotalBytes = start.TotalBytes,
+                        TotalChunks = start.TotalChunks,
+                        Chunks = new string[start.TotalChunks],
+                        ReceivedChunks = 0
+                    };
+                    _visitStatusText = $"Downloading {start.FromPlayer}'s city (0%)...";
+                    _visitProgressPercent = 0;
+                }
+                return;
+            }
+            if (IsHost)
+            {
+                lock (_sync)
+                {
+                    _visitRelayTargets[start.TransferId] = start.ToPlayer;
+                }
+                var relay = MultiplayerProtocolCodec.SerializeVisitStart(start.TransferId, start.FromPlayer, start.ToPlayer, start.SaveName, start.TotalBytes, start.TotalChunks);
+                RouteOrHandle(start.ToPlayer, relay, null);
+            }
+        }
+
+        private void HandleVisitChunkMessage(MultiplayerProtocolCodec.VisitChunkMessage chunk)
+        {
+            IncomingVisitTransfer localTransfer = null;
+            string relayTarget = null;
+            lock (_sync)
+            {
+                if (_incomingVisits.TryGetValue(chunk.TransferId, out localTransfer))
+                {
+                    if (chunk.ChunkIndex >= 0 && chunk.ChunkIndex < localTransfer.TotalChunks && localTransfer.Chunks[chunk.ChunkIndex] == null)
+                    {
+                        localTransfer.Chunks[chunk.ChunkIndex] = chunk.Base64Chunk;
+                        localTransfer.ReceivedChunks++;
+                        _visitProgressPercent = Math.Min(99, (int)((localTransfer.ReceivedChunks * 100L) / Math.Max(1, localTransfer.TotalChunks)));
+                        _visitStatusText = $"Downloading {localTransfer.FromPlayer}'s city ({_visitProgressPercent}%)...";
+                    }
+                }
+                else if (IsHost && _visitRelayTargets.TryGetValue(chunk.TransferId, out relayTarget))
+                {
+                }
+            }
+            if (localTransfer == null && !string.IsNullOrWhiteSpace(relayTarget))
+            {
+                var relay = MultiplayerProtocolCodec.SerializeVisitChunk(chunk.TransferId, chunk.ChunkIndex, chunk.Base64Chunk);
+                RouteOrHandle(relayTarget, relay, null);
+            }
+        }
+
+        private void HandleVisitEndMessage(string transferId, string from, string to)
+        {
+            IncomingVisitTransfer transfer = null;
+            lock (_sync)
+            {
+                if (_incomingVisits.TryGetValue(transferId, out transfer))
+                {
+                    _incomingVisits.Remove(transferId);
+                }
+                _visitRelayTargets.Remove(transferId);
+            }
+            if (transfer != null)
+            {
+                try
+                {
+                    using (var ms = new MemoryStream())
+                    {
+                        for (var i = 0; i < transfer.TotalChunks; i++)
+                        {
+                            if (string.IsNullOrEmpty(transfer.Chunks[i]))
+                            {
+                                lock (_sync)
+                                {
+                                    _visitStatusText = $"Visit download incomplete (missing chunk {i}).";
+                                    _visitProgressPercent = 0;
+                                }
+                                return;
+                            }
+                            var bytes = Convert.FromBase64String(transfer.Chunks[i]);
+                            ms.Write(bytes, 0, bytes.Length);
+                        }
+                        if (CityVisitService.SaveDownloadedVisitCok(transfer.FromPlayer, ms.ToArray(), out var saveName, out var writtenPath, out var err))
+                        {
+                            lock (_sync)
+                            {
+                                _readyVisitSaveName = saveName;
+                                _readyVisitPlayerName = transfer.FromPlayer;
+                                _visitProgressPercent = 100;
+                                _visitStatusText = $"Ready to visit {transfer.FromPlayer}'s city ({saveName}).";
+                            }
+                            _remoteNotices.Enqueue($"City save from {transfer.FromPlayer} is ready to visit!");
+                            AddDebugLog($"Visit save written: {writtenPath}");
+                        }
+                        else
+                        {
+                            lock (_sync)
+                            {
+                                _visitStatusText = $"Failed to save city: {err}";
+                                _visitProgressPercent = 0;
+                            }
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    lock (_sync)
+                    {
+                        _visitStatusText = $"Visit decode failed: {e.Message}";
+                        _visitProgressPercent = 0;
+                    }
+                }
+                return;
+            }
+            if (IsHost && !string.IsNullOrWhiteSpace(to))
+            {
+                var relay = MultiplayerProtocolCodec.SerializeVisitEnd(transferId, from, to);
+                RouteOrHandle(to, relay, null);
+            }
+        }
+
+        private void HandleVisitErrorMessage(string from, string to, string reason)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(to, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_sync)
+                {
+                    _visitStatusText = $"Visit failed: {reason}";
+                    _visitProgressPercent = 0;
+                }
+                _remoteNotices.Enqueue($"Visit failed ({from}): {reason}");
+                return;
+            }
+            if (IsHost)
+            {
+                var relay = MultiplayerProtocolCodec.SerializeVisitError(from, to, reason);
+                RouteOrHandle(to, relay, null);
+            }
+        }
+
+        private void ProcessPendingCityVisitRequestsOnMainThread(string localPlayerName)
+        {
+            while (_pendingLocalSnapCaptures.TryDequeue(out var snapReq))
+            {
+                if (!_allowCityVisits)
+                {
+                    var err = MultiplayerProtocolCodec.SerializeVisitError(localPlayerName, snapReq.Requester, "City snapshots disabled by player.");
+                    RouteOrHandle(snapReq.Requester, err, null);
+                    continue;
+                }
+                if (CityVisitService.TryCaptureCameraJpegBase64(out var b64, out var error))
+                {
+                    if (string.Equals(snapReq.Requester, localPlayerName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        HandleSnapDataMessage(localPlayerName, localPlayerName, b64);
+                    }
+                    else
+                    {
+                        var msg = MultiplayerProtocolCodec.SerializeSnapData(localPlayerName, snapReq.Requester, b64);
+                        RouteOrHandle(snapReq.Requester, msg, null);
+                    }
+                }
+                else
+                {
+                    var err = MultiplayerProtocolCodec.SerializeVisitError(localPlayerName, snapReq.Requester, error ?? "Capture failed.");
+                    RouteOrHandle(snapReq.Requester, err, null);
+                }
+            }
+
+            if (!_visitExportInProgress && _pendingLocalVisitExports.TryDequeue(out var visitReq))
+            {
+                if (!_allowCityVisits)
+                {
+                    var err = MultiplayerProtocolCodec.SerializeVisitError(localPlayerName, visitReq.Requester, "City visits disabled by player.");
+                    RouteOrHandle(visitReq.Requester, err, null);
+                    return;
+                }
+                _visitExportInProgress = true;
+                _ = ExportAndSendVisitSaveAsync(localPlayerName, visitReq.Requester);
+            }
+        }
+
+        private async Task ExportAndSendVisitSaveAsync(string localPlayerName, string requester)
+        {
+            try
+            {
+                var saveName = $"MS2_Share_{DateTime.UtcNow:HHmmss}";
+                var result = await CityVisitService.ExportCurrentCitySaveAsync(saveName);
+                if (result.Bytes == null)
+                {
+                    var errMsg = MultiplayerProtocolCodec.SerializeVisitError(localPlayerName, requester, result.Error ?? "Save export failed.");
+                    RouteOrHandle(requester, errMsg, null);
+                    return;
+                }
+
+                var bytes = result.Bytes;
+                var transferId = Guid.NewGuid().ToString("N");
+                var chunkBytes = CityVisitService.VisitChunkBytes;
+                var totalChunks = (bytes.Length + chunkBytes - 1) / chunkBytes;
+
+                var startMsg = MultiplayerProtocolCodec.SerializeVisitStart(transferId, localPlayerName, requester, saveName, bytes.Length, totalChunks);
+                RouteOrHandle(requester, startMsg, () => HandleVisitStartMessage(new MultiplayerProtocolCodec.VisitStartMessage
+                {
+                    TransferId = transferId,
+                    FromPlayer = localPlayerName,
+                    ToPlayer = requester,
+                    SaveName = saveName,
+                    TotalBytes = bytes.Length,
+                    TotalChunks = totalChunks
+                }));
+
+                for (var i = 0; i < totalChunks; i++)
+                {
+                    var offset = i * chunkBytes;
+                    var count = Math.Min(chunkBytes, bytes.Length - offset);
+                    var b64Chunk = Convert.ToBase64String(bytes, offset, count);
+                    var chunkMsg = MultiplayerProtocolCodec.SerializeVisitChunk(transferId, i, b64Chunk);
+                    var idx = i;
+                    RouteOrHandle(requester, chunkMsg, () => HandleVisitChunkMessage(new MultiplayerProtocolCodec.VisitChunkMessage
+                    {
+                        TransferId = transferId,
+                        ChunkIndex = idx,
+                        Base64Chunk = b64Chunk
+                    }));
+                }
+
+                var endMsg = MultiplayerProtocolCodec.SerializeVisitEnd(transferId, localPlayerName, requester);
+                RouteOrHandle(requester, endMsg, () => HandleVisitEndMessage(transferId, localPlayerName, requester));
+                AddDebugLog($"Exported and streamed city save ({bytes.Length / 1024} KB, {totalChunks} chunks) to {requester}.");
+            }
+            catch (Exception e)
+            {
+                var errMsg = MultiplayerProtocolCodec.SerializeVisitError(localPlayerName, requester, e.Message);
+                RouteOrHandle(requester, errMsg, null);
+            }
+            finally
+            {
+                _visitExportInProgress = false;
+            }
         }
 
         private static string SerializeNotice(string message)

@@ -533,6 +533,244 @@ namespace MultiSkyLineII
             return true;
         }
 
+        internal struct ChatMessagePayload
+        {
+            public string Sender;
+            public bool IsSystem;
+            public string Message;
+        }
+
+        internal struct VisitStartMessage
+        {
+            public string TransferId;
+            public string FromPlayer;
+            public string ToPlayer;
+            public string SaveName;
+            public long TotalBytes;
+            public int TotalChunks;
+        }
+
+        internal struct VisitChunkMessage
+        {
+            public string TransferId;
+            public int ChunkIndex;
+            public string Base64Chunk;
+        }
+
+        public static string SerializeAuth(string password)
+        {
+            return $"AUTH|{Uri.EscapeDataString(password ?? string.Empty)}";
+        }
+
+        public static bool TryParseAuth(string line, out string password)
+        {
+            password = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 2 || !string.Equals(parts[0], "AUTH", StringComparison.Ordinal))
+                return false;
+
+            password = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            return true;
+        }
+
+        public static string SerializeChat(string sender, string message, bool isSystem)
+        {
+            return $"CHAT|{Uri.EscapeDataString(sender ?? string.Empty)}|{(isSystem ? 1 : 0)}|{Uri.EscapeDataString(message ?? string.Empty)}";
+        }
+
+        public static bool TryParseChat(string line, out ChatMessagePayload chat)
+        {
+            chat = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 4 || !string.Equals(parts[0], "CHAT", StringComparison.Ordinal))
+                return false;
+
+            if (!int.TryParse(parts[2], out var sysFlag))
+                return false;
+
+            chat = new ChatMessagePayload
+            {
+                Sender = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                IsSystem = sysFlag != 0,
+                Message = Uri.UnescapeDataString(parts[3] ?? string.Empty)
+            };
+            return true;
+        }
+
+        public static string SerializeSnapRequest(string requester, string target)
+        {
+            return $"SNAPREQ|{Uri.EscapeDataString(requester ?? string.Empty)}|{Uri.EscapeDataString(target ?? string.Empty)}";
+        }
+
+        public static bool TryParseSnapRequest(string line, out string requester, out string target)
+        {
+            requester = null;
+            target = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 3 || !string.Equals(parts[0], "SNAPREQ", StringComparison.Ordinal))
+                return false;
+
+            requester = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            target = Uri.UnescapeDataString(parts[2] ?? string.Empty);
+            return true;
+        }
+
+        public static string SerializeSnapData(string from, string to, string base64Jpeg)
+        {
+            return $"SNAPDATA|{Uri.EscapeDataString(from ?? string.Empty)}|{Uri.EscapeDataString(to ?? string.Empty)}|{base64Jpeg ?? string.Empty}";
+        }
+
+        public static bool TryParseSnapData(string line, out string from, out string to, out string base64Jpeg)
+        {
+            from = null;
+            to = null;
+            base64Jpeg = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 4 || !string.Equals(parts[0], "SNAPDATA", StringComparison.Ordinal))
+                return false;
+
+            from = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            to = Uri.UnescapeDataString(parts[2] ?? string.Empty);
+            base64Jpeg = parts[3] ?? string.Empty;
+            return true;
+        }
+
+        public static string SerializeVisitRequest(string requester, string target)
+        {
+            return $"VISITREQ|{Uri.EscapeDataString(requester ?? string.Empty)}|{Uri.EscapeDataString(target ?? string.Empty)}";
+        }
+
+        public static bool TryParseVisitRequest(string line, out string requester, out string target)
+        {
+            requester = null;
+            target = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 3 || !string.Equals(parts[0], "VISITREQ", StringComparison.Ordinal))
+                return false;
+
+            requester = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            target = Uri.UnescapeDataString(parts[2] ?? string.Empty);
+            return true;
+        }
+
+        public static string SerializeVisitStart(string transferId, string from, string to, string saveName, long totalBytes, int totalChunks)
+        {
+            return $"VISITSTART|{Uri.EscapeDataString(transferId ?? string.Empty)}|{Uri.EscapeDataString(from ?? string.Empty)}|{Uri.EscapeDataString(to ?? string.Empty)}|{Uri.EscapeDataString(saveName ?? string.Empty)}|{totalBytes}|{totalChunks}";
+        }
+
+        public static bool TryParseVisitStart(string line, out VisitStartMessage start)
+        {
+            start = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 7 || !string.Equals(parts[0], "VISITSTART", StringComparison.Ordinal))
+                return false;
+
+            if (!long.TryParse(parts[5], out var totalBytes) || !int.TryParse(parts[6], out var totalChunks))
+                return false;
+
+            start = new VisitStartMessage
+            {
+                TransferId = Uri.UnescapeDataString(parts[1] ?? string.Empty),
+                FromPlayer = Uri.UnescapeDataString(parts[2] ?? string.Empty),
+                ToPlayer = Uri.UnescapeDataString(parts[3] ?? string.Empty),
+                SaveName = Uri.UnescapeDataString(parts[4] ?? string.Empty),
+                TotalBytes = totalBytes,
+                TotalChunks = totalChunks
+            };
+            return true;
+        }
+
+        public static string SerializeVisitChunk(string transferId, int chunkIndex, string base64Chunk)
+        {
+            return $"VISITCHUNK|{Uri.EscapeDataString(transferId ?? string.Empty)}|{chunkIndex}|{base64Chunk ?? string.Empty}";
+        }
+
+        public static bool TryParseVisitChunk(string line, out VisitChunkMessage chunk)
+        {
+            chunk = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 4 || !string.Equals(parts[0], "VISITCHUNK", StringComparison.Ordinal))
+                return false;
+
+            if (!int.TryParse(parts[2], out var index))
+                return false;
+
+            chunk = new VisitChunkMessage
+            {
+                TransferId = Uri.UnescapeDataString(parts[1] ?? string.Empty),
+                ChunkIndex = index,
+                Base64Chunk = parts[3] ?? string.Empty
+            };
+            return true;
+        }
+
+        public static string SerializeVisitEnd(string transferId, string from, string to)
+        {
+            return $"VISITEND|{Uri.EscapeDataString(transferId ?? string.Empty)}|{Uri.EscapeDataString(from ?? string.Empty)}|{Uri.EscapeDataString(to ?? string.Empty)}";
+        }
+
+        public static bool TryParseVisitEnd(string line, out string transferId, out string from, out string to)
+        {
+            transferId = null;
+            from = null;
+            to = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 4 || !string.Equals(parts[0], "VISITEND", StringComparison.Ordinal))
+                return false;
+
+            transferId = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            from = Uri.UnescapeDataString(parts[2] ?? string.Empty);
+            to = Uri.UnescapeDataString(parts[3] ?? string.Empty);
+            return true;
+        }
+
+        public static string SerializeVisitError(string from, string to, string reason)
+        {
+            return $"VISITERR|{Uri.EscapeDataString(from ?? string.Empty)}|{Uri.EscapeDataString(to ?? string.Empty)}|{Uri.EscapeDataString(reason ?? string.Empty)}";
+        }
+
+        public static bool TryParseVisitError(string line, out string from, out string to, out string reason)
+        {
+            from = null;
+            to = null;
+            reason = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 4 || !string.Equals(parts[0], "VISITERR", StringComparison.Ordinal))
+                return false;
+
+            from = Uri.UnescapeDataString(parts[1] ?? string.Empty);
+            to = Uri.UnescapeDataString(parts[2] ?? string.Empty);
+            reason = Uri.UnescapeDataString(parts[3] ?? string.Empty);
+            return true;
+        }
+
         public static string SerializePingRequest(long id)
         {
             return $"PINGREQ|{id}";

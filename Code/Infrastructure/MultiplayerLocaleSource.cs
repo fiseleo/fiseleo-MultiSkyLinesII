@@ -39,6 +39,12 @@ namespace MultiSkyLineII
             AddOption(settings, nameof(MultiplayerSettings.PlayerName),
                 T("option.player_name.label", "Player Name"),
                 T("option.player_name.desc", "Displayed multiplayer name."));
+            AddOption(settings, nameof(MultiplayerSettings.RoomPassword),
+                T("option.room_password.label", "Room Password"),
+                T("option.room_password.desc", "Optional password required for clients to join this host."));
+            AddOption(settings, nameof(MultiplayerSettings.AllowCityVisits),
+                T("option.allow_city_visits.label", "Allow City Snapshots & Visits"),
+                T("option.allow_city_visits.desc", "Allow connected players to view live city snapshots or download a copy to visit your 3D city."));
 
             _entries["Assets.NAME[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.name", "MS2 Exchange Hub");
             _entries["Assets.DESCRIPTION[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.desc", "Energy exchange hub used by MultiSkyLineII contracts.");

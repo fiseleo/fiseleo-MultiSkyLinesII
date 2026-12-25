@@ -6,7 +6,8 @@ namespace MultiSkyLineII
     {
         Electricity = 0,
         FreshWater = 1,
-        Sewage = 2
+        Sewage = 2,
+        Garbage = 3
     }
 
     public struct MultiplayerContract

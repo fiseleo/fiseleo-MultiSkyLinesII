@@ -28,26 +28,30 @@ namespace MultiSkyLineII
         private static int _targetElectricity;
         private static int _targetWater;
         private static int _targetSewage;
+        private static int _targetGarbage;
         private static bool _restorePending;
 
         public static int AppliedElectricity { get; private set; }
         public static int AppliedWater { get; private set; }
         public static int AppliedSewage { get; private set; }
+        public static int AppliedGarbage { get; private set; }
         public static int ExchangeHubCount { get; private set; }
         public static bool HasActiveOverrides { get; private set; }
 
-        public static void SetTargets(int electricityDelta, int waterDelta, int sewageDelta)
+        public static void SetTargets(int electricityDelta, int waterDelta, int sewageDelta, int garbageDelta = 0)
         {
             lock (TargetSync)
             {
                 if (_targetElectricity != electricityDelta ||
                     _targetWater != waterDelta ||
-                    _targetSewage != sewageDelta)
+                    _targetSewage != sewageDelta ||
+                    _targetGarbage != garbageDelta)
                 {
                     _targetElectricity = electricityDelta;
                     _targetWater = waterDelta;
                     _targetSewage = sewageDelta;
-                    if (electricityDelta == 0 && waterDelta == 0 && sewageDelta == 0)
+                    _targetGarbage = garbageDelta;
+                    if (electricityDelta == 0 && waterDelta == 0 && sewageDelta == 0 && garbageDelta == 0)
                     {
                         _restorePending = true;
                     }
@@ -62,6 +66,7 @@ namespace MultiSkyLineII
                 _targetElectricity = 0;
                 _targetWater = 0;
                 _targetSewage = 0;
+                _targetGarbage = 0;
                 _restorePending = true;
             }
         }
@@ -75,6 +80,8 @@ namespace MultiSkyLineII
         private EntityQuery _sewageOutletQuery;
         private EntityQuery _elecTradeNodeQuery;
         private EntityQuery _waterTradeNodeQuery;
+        private EntityQuery _garbageFacilityQuery;
+        private EntityQuery _garbageProducerQuery;
 
         private readonly Dictionary<long, TrackedCapacity> _trackedElecBuildings = new Dictionary<long, TrackedCapacity>();
         private readonly Dictionary<long, TrackedCapacity> _trackedElecTradeEdges = new Dictionary<long, TrackedCapacity>();
@@ -82,8 +89,10 @@ namespace MultiSkyLineII
         private readonly Dictionary<long, TrackedCapacity> _trackedWaterTradeEdges = new Dictionary<long, TrackedCapacity>();
         private readonly Dictionary<long, TrackedCapacity> _trackedSewageOutlets = new Dictionary<long, TrackedCapacity>();
         private readonly Dictionary<long, TrackedCapacity> _trackedSewageTradeEdges = new Dictionary<long, TrackedCapacity>();
+        private readonly Dictionary<long, TrackedCapacity> _trackedGarbageFacilities = new Dictionary<long, TrackedCapacity>();
 
         private int _hubScanCounter;
+        private int _garbageDrainCounter;
 
         protected override void OnCreate()
         {
@@ -164,6 +173,32 @@ namespace MultiSkyLineII
                     ComponentType.ReadOnly<Temp>()
                 }
             });
+
+            _garbageFacilityQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadWrite<Game.Buildings.GarbageFacility>()
+                },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Deleted>(),
+                    ComponentType.ReadOnly<Temp>()
+                }
+            });
+
+            _garbageProducerQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadWrite<Game.Buildings.GarbageProducer>()
+                },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Deleted>(),
+                    ComponentType.ReadOnly<Temp>()
+                }
+            });
         }
 
         protected override void OnUpdate()
@@ -174,6 +209,7 @@ namespace MultiSkyLineII
                 AppliedElectricity = 0;
                 AppliedWater = 0;
                 AppliedSewage = 0;
+                AppliedGarbage = 0;
                 ExchangeHubCount = 0;
                 HasActiveOverrides = false;
                 return;
@@ -182,18 +218,20 @@ namespace MultiSkyLineII
             int targetElec;
             int targetWater;
             int targetSewage;
+            int targetGarbage;
             bool restorePending;
             lock (TargetSync)
             {
                 targetElec = _targetElectricity;
                 targetWater = _targetWater;
                 targetSewage = _targetSewage;
+                targetGarbage = _targetGarbage;
                 restorePending = _restorePending;
                 _restorePending = false;
             }
 
             var hasTracked = HasAnyTracked();
-            if (targetElec == 0 && targetWater == 0 && targetSewage == 0 && !hasTracked && !restorePending)
+            if (targetElec == 0 && targetWater == 0 && targetSewage == 0 && targetGarbage == 0 && !hasTracked && !restorePending)
             {
                 if ((_hubScanCounter++ & 63) == 0)
                 {
@@ -202,6 +240,7 @@ namespace MultiSkyLineII
                 AppliedElectricity = 0;
                 AppliedWater = 0;
                 AppliedSewage = 0;
+                AppliedGarbage = 0;
                 HasActiveOverrides = false;
                 return;
             }
@@ -217,6 +256,7 @@ namespace MultiSkyLineII
                 AppliedElectricity = ApplyElectricityTarget(targetElec);
                 AppliedWater = ApplyWaterTarget(targetWater);
                 AppliedSewage = ApplySewageTarget(targetSewage);
+                AppliedGarbage = ApplyGarbageTarget(targetGarbage);
                 HasActiveOverrides = HasAnyTracked();
             }
             catch (Exception e)
@@ -928,6 +968,123 @@ namespace MultiSkyLineII
             }
 
             ReconcileWaterTradeEdges(CollectWaterTradeEdges(sewage: true), empty, sewage: true);
+
+            if (!_garbageFacilityQuery.IsEmptyIgnoreFilter)
+            {
+                using (var entities = _garbageFacilityQuery.ToEntityArray(Allocator.Temp))
+                {
+                    var list = new List<Entity>(entities.Length);
+                    for (var i = 0; i < entities.Length; i++) list.Add(entities[i]);
+                    ReconcileGarbageFacilities(list, empty);
+                }
+            }
+        }
+
+        private int ApplyGarbageTarget(int target)
+        {
+            var facilities = new List<Entity>();
+            if (!_garbageFacilityQuery.IsEmptyIgnoreFilter)
+            {
+                using (var entities = _garbageFacilityQuery.ToEntityArray(Allocator.Temp))
+                {
+                    for (var i = 0; i < entities.Length; i++)
+                    {
+                        facilities.Add(entities[i]);
+                    }
+                }
+            }
+
+            var deltasByKey = new Dictionary<long, int>();
+            var applied = 0;
+
+            if (target > 0)
+            {
+                if (facilities.Count > 0)
+                {
+                    applied = DistributeAdditive(facilities, target, deltasByKey);
+                }
+                else
+                {
+                    applied = target;
+                }
+
+                if ((_garbageDrainCounter++ & 63) == 0 && !_garbageProducerQuery.IsEmptyIgnoreFilter)
+                {
+                    var remainingDrain = Math.Max(1, target / 16);
+                    using (var producers = _garbageProducerQuery.ToEntityArray(Allocator.Temp))
+                    {
+                        for (var i = 0; i < producers.Length && remainingDrain > 0; i++)
+                        {
+                            var entity = producers[i];
+                            var prod = EntityManager.GetComponentData<Game.Buildings.GarbageProducer>(entity);
+                            if (prod.m_Garbage <= 0)
+                                continue;
+
+                            var take = Math.Min(prod.m_Garbage, remainingDrain);
+                            prod.m_Garbage -= take;
+                            remainingDrain -= take;
+                            EntityManager.SetComponentData(entity, prod);
+                        }
+                    }
+                }
+            }
+            else if (target < 0)
+            {
+                var remaining = -target;
+                for (var i = 0; i < facilities.Count && remaining > 0; i++)
+                {
+                    var entity = facilities[i];
+                    var key = GetEntityKey(entity);
+                    var current = EntityManager.GetComponentData<Game.Buildings.GarbageFacility>(entity).m_ProcessingRate;
+                    var baseline = ResolveBaseline(_trackedGarbageFacilities, key, current);
+                    if (baseline <= 0)
+                        continue;
+
+                    var reduction = Math.Min(baseline, remaining);
+                    deltasByKey[key] = -reduction;
+                    remaining -= reduction;
+                    applied -= reduction;
+                }
+            }
+
+            ReconcileGarbageFacilities(facilities, deltasByKey);
+            PruneMissingTracked(_trackedGarbageFacilities, facilities);
+
+            return applied;
+        }
+
+        private void ReconcileGarbageFacilities(List<Entity> entities, Dictionary<long, int> deltasByKey)
+        {
+            for (var i = 0; i < entities.Count; i++)
+            {
+                var entity = entities[i];
+                var key = GetEntityKey(entity);
+                var facility = EntityManager.GetComponentData<Game.Buildings.GarbageFacility>(entity);
+                deltasByKey.TryGetValue(key, out var desiredDelta);
+
+                if (desiredDelta == 0)
+                {
+                    if (_trackedGarbageFacilities.TryGetValue(key, out var existing))
+                    {
+                        facility.m_ProcessingRate = ClampCapacity(existing.Baseline);
+                        EntityManager.SetComponentData(entity, facility);
+                        _trackedGarbageFacilities.Remove(key);
+                    }
+                    continue;
+                }
+
+                var baseline = ResolveBaseline(_trackedGarbageFacilities, key, facility.m_ProcessingRate);
+                var desired = ClampCapacity(baseline + desiredDelta);
+                facility.m_ProcessingRate = desired;
+                EntityManager.SetComponentData(entity, facility);
+
+                _trackedGarbageFacilities[key] = new TrackedCapacity
+                {
+                    Baseline = baseline,
+                    LastWritten = desired,
+                    AppliedDelta = desired - baseline
+                };
+            }
         }
 
         private bool HasAnyTracked()
@@ -937,7 +1094,8 @@ namespace MultiSkyLineII
                    _trackedWaterPumps.Count > 0 ||
                    _trackedWaterTradeEdges.Count > 0 ||
                    _trackedSewageOutlets.Count > 0 ||
-                   _trackedSewageTradeEdges.Count > 0;
+                   _trackedSewageTradeEdges.Count > 0 ||
+                   _trackedGarbageFacilities.Count > 0;
         }
 
         private void ClearAllTracking()
@@ -948,6 +1106,7 @@ namespace MultiSkyLineII
             _trackedWaterTradeEdges.Clear();
             _trackedSewageOutlets.Clear();
             _trackedSewageTradeEdges.Clear();
+            _trackedGarbageFacilities.Clear();
         }
 
         private static long GetEntityKey(Entity entity)

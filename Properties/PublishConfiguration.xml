@@ -10,32 +10,35 @@
 
 &gt; Continued CS2 1.7 fork of **MS2 - MultiSkyLines II** (original author: **E3GE**, https://github.com/apavarino/MultiSkyLinesII).
 
-Bring your cities together with a real-time multiplayer resource trading experience for Cities: Skylines II 1.7.
+Bring your cities together with a real-time multiplayer resource trading, chat, and city-visiting experience for **Cities: Skylines II 1.7**.
 
-### Main features
-- Multi-client Host / Client multiplayer mode (TCP, default port `25565`)
-- Live multiplayer HUD (`F8` or top-right `MS2` button) with connection status, simulation date/speed, population, treasury, utilities, waste stats, and border connection indicators
-- Real-time ECS resource contracts for Electricity, Fresh Water, and Sewage applied before each flow simulation tick (`MultiplayerUtilityTransferSystem`)
-- `MS2 Exchange Hub` building prefab configured as a zero-upkeep power injection hub for imported electricity
-- Public and targeted player-to-player contract offers with seller withdrawal, live delivery status, and host-to-client feedback notices
-- Per-tick money settlements with reconnect replay protection and signed surplus validation
-- Full localization in English (`en-US`), French (`fr-FR`), and Traditional Chinese (`zh-HANT`)
+### Main features (v1.50)
+- **Multi-client Host / Client mode** (TCP, default port `25565`) with optional **Room Password** and one-click **Copy LAN IP**
+- **Live Multiplayer HUD** (`F8` or top-right `MS2` button) showing connection status, simulation date/speed, population, treasury, utilities, waste stats, and border connection indicators
+- **All 4 Utility Contracts** applied every simulation tick via `MultiplayerUtilityTransferSystem` (Electricity, Fresh Water, Sewage, and **Garbage / Waste Processing**)
+- **`MS2 Exchange Hub`** prefab configured as a zero-upkeep power injection hub for imported electricity
+- **Public and Targeted Offers** with seller withdrawal, live delivery status, and host-to-client feedback notices
+- **In-Game Chat Tab** for player messages and synchronized trade notifications
+- **City Snapshots and 3D City Visits**: preview another player's live camera view right inside the HUD, or download a copy of their city save to visit in 3D (toggleable via **Allow City Snapshots and Visits**)
+- **Full Localization** in English (`en-US`), French (`fr-FR`), and Traditional Chinese (`zh-HANT`)
 
 ### Quick start
-1. Open Options -&gt; **MS2 - Multiplayer**, enable networking, and configure Host or Client mode.
-2. Keep port `25565` open and reachable for remote clients.
+1. Open **Options -&gt; MS2 - Multiplayer**, enable networking, choose Host or Client, set your player name, and optionally configure a Room Password and language.
+2. Keep port `25565` open and reachable for remote clients (Hosts can click **Copy IP** in the HUD).
 3. Load a city session and press `F8` or click **MS2** in the top-right corner.
-4. For Electricity imports, optionally place an **MS2 Exchange Hub** (otherwise existing power plants or outside trade edges are used as fallback).</LongDescription>
+4. For Electricity imports, optionally place an **MS2 Exchange Hub** (otherwise existing power plants or outside trade edges are used as fallback).
+5. **Tip:** Always save your own city before clicking **Load Visited City**.</LongDescription>
   <!--Thumbnail-->
   <Thumbnail Value="Properties/Thumbnail.png" />
   <!--Screenshot, can be set multiple times-->
-  <Screenshot Value="" />
+  <Screenshot Value="Properties/Screenshot1.jpg" />
+  <Screenshot Value="Properties/Screenshot2.jpg" />
   <!--Tag, can be set multiple times-->
   <Tag Value="Code Mod" />
   <!--Link to the forum post where the mod can be discussed-->
   <ForumLink Value="" />
   <!--Version of the mod-->
-  <ModVersion Value="1.48" />
+  <ModVersion Value="1.50" />
   <!--Recommended version of the base game to use the mod-->
   <GameVersion Value="1.7.*" />
   <!--Dependency for the mod, can be set multiple times-->
@@ -43,12 +46,14 @@ Bring your cities together with a real-time multiplayer resource trading experie
   <!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
   <RequiredDLC Value="" />
   <!--Change log for new version. Loaded from Properties/ChangeLog.md during build-->
-  <ChangeLog>- Add real ECS `MultiplayerUtilityTransferSystem` running before `ElectricityFlowSystem` to apply Electricity, Water, and Sewage contract deltas reliably every simulation tick
-- Configure `MS2 Exchange Hub` prefab with `PowerPlant` (removing `Battery`) so placed hubs inject imported electricity cleanly into the power grid
-- Fix multi-client hosting (`HostClientSession` per client instead of overwriting a single `_client`) and prevent historical settlement replay on reconnect
-- Fix public proposal `BuyerPlayer` parsing, add seller proposal withdrawal, add host-to-client `NOTICE` feedback, and fix deficit seller settlement checks
-- Upgrade HUD with session status banner, simulation date/speed badge, border connection indicators, targeted buyer selector, live ECS transfer telemetry, delivery status, and full `en-US` / `fr-FR` / `zh-HANT` localization
-- Update compatibility for Cities: Skylines II 1.7.0f1 (Entities 1.3.10) and fix UI module banner / `hasCSS` export</ChangeLog>
+  <ChangeLog>- Fix Paradox Mods localization path so Traditional Chinese (`zh-HANT`) and French (`fr-FR`) load reliably from `.cache/Mods/pdx_mods/174115_*/Localization/`
+- Remove periodic assembly-scanning garbage reflection fallback to eliminate 150-230ms frame hitches
+- Add **Garbage / Waste Processing** contracts (completing all 4 utilities: Electricity, Water, Sewage, Waste)
+- Add optional **Room Password** (`AUTH`) protection for hosted rooms
+- Show Host **LAN IP** in the HUD with one-click **Copy IP** button
+- Add real-time **Chat** tab and system trade event feed
+- Add **View City** (live aerial JPEG snapshot) and **Visit 3D City** (chunked `.cok` save transfer + one-click load) with `Allow City Snapshots and Visits` toggle
+- Add Paradox Mods store screenshots</ChangeLog>
   <!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
   <ExternalLink Type="github" Url="https://github.com/fiseleo/fiseleo-MultiSkyLinesII" />
   <!--Supported values Public, Private, Unlisted-->

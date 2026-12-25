@@ -6,6 +6,7 @@ using System.Text;
 var host = args.Length > 0 ? args[0] : "127.0.0.1";
 var port = args.Length > 1 && int.TryParse(args[1], out var parsedPort) ? parsedPort : 25565;
 var playerName = args.Length > 2 ? args[2] : $"Mock-{Guid.NewGuid().ToString("N")[..6]}";
+var roomPassword = args.Length > 3 ? args[3] : string.Empty;
 
 var cts = new CancellationTokenSource();
 var outbound = new ConcurrentQueue<string>();
@@ -50,6 +51,10 @@ using var stream = client.GetStream();
 using var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true);
 using var writer = new StreamWriter(stream, Encoding.UTF8, 1024, true) { AutoFlush = true };
 
+if (!string.IsNullOrEmpty(roomPassword))
+{
+    await writer.WriteLineAsync($"AUTH|{Uri.EscapeDataString(roomPassword)}");
+}
 await writer.WriteLineAsync(SerializeState(state));
 
 var readTask = Task.Run(async () =>
@@ -134,6 +139,27 @@ var readTask = Task.Run(async () =>
             continue;
         }
 
+        if (line.StartsWith("CHAT|", StringComparison.Ordinal))
+        {
+            var cparts = line.Split('|');
+            if (cparts.Length == 4)
+            {
+                Console.WriteLine($"[CHAT] {Uri.UnescapeDataString(cparts[1])}: {Uri.UnescapeDataString(cparts[3])}");
+            }
+            continue;
+        }
+
+        if (line.StartsWith("SNAPREQ|", StringComparison.Ordinal))
+        {
+            var sparts = line.Split('|');
+            Console.WriteLine($"[RX] snapshot request from {Uri.UnescapeDataString(sparts.Length > 1 ? sparts[1] : "?")}");
+            if (sparts.Length == 3 && string.Equals(Uri.UnescapeDataString(sparts[2]), state.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                outbound.Enqueue($"VISITERR|{Uri.EscapeDataString(state.Name)}|{sparts[1]}|{Uri.EscapeDataString("MockClient has no 3D camera.")}");
+            }
+            continue;
+        }
+
         if (line.StartsWith("LIST|", StringComparison.Ordinal))
         {
             Console.WriteLine("[RX] snapshot");
@@ -179,7 +205,11 @@ var writeTask = Task.Run(async () =>
 
         try
         {
-            await writer.WriteLineAsync(SerializeState(state));
+            if (!string.IsNullOrEmpty(roomPassword))
+{
+    await writer.WriteLineAsync($"AUTH|{Uri.EscapeDataString(roomPassword)}");
+}
+await writer.WriteLineAsync(SerializeState(state));
             await Task.Delay(2000, cts.Token);
         }
         catch (OperationCanceledException)
@@ -220,6 +250,7 @@ while (!cts.Token.IsCancellationRequested)
             Console.WriteLine("  proposals");
             Console.WriteLine("  state <money> <population>");
             Console.WriteLine("  border <e:0|1> <w:0|1> <s:0|1>");
+            Console.WriteLine("  chat <message>");
             Console.WriteLine($"  autoaccept <0|1> (current: {(autoAcceptProposals ? 1 : 0)})");
             Console.WriteLine($"  autooffer <0|1> (current: {(autoOfferEnabled ? 1 : 0)})");
             Console.WriteLine("  quit");
@@ -332,6 +363,18 @@ while (!cts.Token.IsCancellationRequested)
             else
             {
                 Console.WriteLine("Usage: autooffer <0|1>");
+            }
+            break;
+
+        case "chat":
+            if (parts.Length >= 2)
+            {
+                var chatText = string.Join(" ", parts.Skip(1));
+                outbound.Enqueue($"CHAT|{Uri.EscapeDataString(state.Name)}|0|{Uri.EscapeDataString(chatText)}");
+            }
+            else
+            {
+                Console.WriteLine("Usage: chat <message>");
             }
             break;
 

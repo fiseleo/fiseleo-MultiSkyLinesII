@@ -36,6 +36,13 @@ namespace MultiSkyLineII
         [SettingsUITextInput]
         public string PlayerName { get; set; }
 
+        [SettingsUISection("General")]
+        [SettingsUITextInput]
+        public string RoomPassword { get; set; }
+
+        [SettingsUISection("General")]
+        public bool AllowCityVisits { get; set; }
+
         public MultiplayerSettings(IMod mod) : base(mod)
         {
             SetDefaults();
@@ -50,6 +57,8 @@ namespace MultiSkyLineII
             ServerAddress = "127.0.0.1";
             Port = 25565;
             PlayerName = CreateRandomPlayerName();
+            RoomPassword = string.Empty;
+            AllowCityVisits = true;
         }
 
         public DropdownItem<string>[] GetLanguageOptions()

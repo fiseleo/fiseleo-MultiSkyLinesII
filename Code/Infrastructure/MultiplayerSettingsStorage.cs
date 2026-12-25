@@ -77,6 +77,17 @@ namespace MultiSkyLineII
                     settings.CurrentLocale = currentLocale;
                 }
 
+                if (entries.TryGetValue(nameof(MultiplayerSettings.RoomPassword), out var roomPassword))
+                {
+                    settings.RoomPassword = roomPassword ?? string.Empty;
+                }
+
+                if (entries.TryGetValue(nameof(MultiplayerSettings.AllowCityVisits), out var allowVisits) &&
+                    bool.TryParse(allowVisits, out var allowVisitsBool))
+                {
+                    settings.AllowCityVisits = allowVisitsBool;
+                }
+
                 SelectedLocale = settings.CurrentLocale ?? "en-US";
             }
             catch (Exception e)
@@ -102,7 +113,9 @@ namespace MultiSkyLineII
                     $"{nameof(MultiplayerSettings.ServerAddress)}={Uri.EscapeDataString(settings.ServerAddress ?? string.Empty)}",
                     $"{nameof(MultiplayerSettings.Port)}={Uri.EscapeDataString(settings.Port.ToString(CultureInfo.InvariantCulture))}",
                     $"{nameof(MultiplayerSettings.PlayerName)}={Uri.EscapeDataString(settings.PlayerName ?? string.Empty)}",
-                    $"{nameof(MultiplayerSettings.CurrentLocale)}={Uri.EscapeDataString(settings.CurrentLocale ?? "en-US")}"
+                    $"{nameof(MultiplayerSettings.CurrentLocale)}={Uri.EscapeDataString(settings.CurrentLocale ?? "en-US")}",
+                    $"{nameof(MultiplayerSettings.RoomPassword)}={Uri.EscapeDataString(settings.RoomPassword ?? string.Empty)}",
+                    $"{nameof(MultiplayerSettings.AllowCityVisits)}={Uri.EscapeDataString(settings.AllowCityVisits.ToString())}"
                 };
 
                 File.WriteAllLines(FilePath, lines);

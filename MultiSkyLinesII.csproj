@@ -24,6 +24,9 @@
         <Reference Include="Colossal.IO.AssetDatabase">
             <Private>false</Private>
         </Reference>
+        <Reference Include="Colossal.AssetPipeline">
+            <Private>false</Private>
+        </Reference>
         <Reference Include="Colossal.UI.Binding">
             <Private>false</Private>
         </Reference>
@@ -34,6 +37,9 @@
             <Private>false</Private>
         </Reference>
         <Reference Include="UnityEngine.InputLegacyModule">
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="UnityEngine.ImageConversionModule">
             <Private>false</Private>
         </Reference>
         <Reference Include="Unity.Burst">

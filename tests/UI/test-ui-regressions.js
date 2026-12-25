@@ -57,5 +57,21 @@ assert(
   !source.includes("not functional yet"),
   "Obsolete 'not functional yet' warning should be removed."
 );
+assert(
+  source.includes("function ChatTab"),
+  "ChatTab must exist in UI module."
+);
+assert(
+  source.includes('safeTrigger("requestSnapshot"'),
+  "OverviewTab must trigger `requestSnapshot` for View City."
+);
+assert(
+  source.includes('safeTrigger("requestVisit"'),
+  "OverviewTab must trigger `requestVisit` for Visit 3D City."
+);
+assert(
+  source.includes("(resource + 1) % 4"),
+  "ContractsTab must cycle across all 4 resources including Garbage/Waste."
+);
 
 console.log("UI regression checks passed.");

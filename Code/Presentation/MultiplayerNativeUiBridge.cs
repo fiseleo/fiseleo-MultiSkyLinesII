@@ -154,6 +154,12 @@ namespace MultiSkyLineII
                 AddBinding(new TriggerBinding(Group, "clearLogs", ClearLogs));
                 AddBinding(new TriggerBinding(Group, "uiReady", UiReady));
                 AddBinding(new TriggerBinding<string>(Group, "uiPing", UiPing));
+                AddBinding(new TriggerBinding(Group, "copyLanEndpoint", CopyLanEndpoint));
+                AddBinding(new TriggerBinding<string>(Group, "sendChat", SendChat));
+                AddBinding(new TriggerBinding<string>(Group, "requestSnapshot", RequestSnapshot));
+                AddBinding(new TriggerBinding(Group, "clearSnapshot", ClearSnapshot));
+                AddBinding(new TriggerBinding<string>(Group, "requestVisit", RequestVisit));
+                AddBinding(new TriggerBinding(Group, "loadVisitedCity", LoadVisitedCity));
                 _bindingsRegistered = true;
                 ModDiagnostics.Write("NativeUiBridge bindings registered.");
                 _visibleBinding?.Update(_visible);
@@ -248,7 +254,7 @@ namespace MultiSkyLineII
             var ok = _networkService.TryProposeContract(
                 sellerPlayer,
                 buyerPlayer,
-                (MultiplayerContractResource)Mathf.Clamp(resource, 0, 2),
+                (MultiplayerContractResource)Mathf.Clamp(resource, 0, 3),
                 Mathf.Max(1, unitsPerTick),
                 Mathf.Max(1, pricePerTick),
                 out var error);
@@ -314,6 +320,68 @@ namespace MultiSkyLineII
         {
             _networkService?.ClearDebugLog();
             PublishSnapshot(force: true);
+        }
+
+        private void CopyLanEndpoint()
+        {
+            if (_networkService == null)
+                return;
+
+            var endpoint = _networkService.LocalLanEndpoint;
+            try
+            {
+                GUIUtility.systemCopyBuffer = endpoint;
+                var locale = LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
+                SetUiMessage($"{L(locale, "ui.copied_ip", "Copied:")} {endpoint}");
+            }
+            catch (Exception e)
+            {
+                SetUiMessage($"Copy failed: {e.Message}");
+            }
+            PublishSnapshot(force: true);
+        }
+
+        private void SendChat(string text)
+        {
+            _networkService?.SendChatMessage(text);
+            PublishSnapshot(force: true);
+        }
+
+        private void RequestSnapshot(string targetPlayer)
+        {
+            _networkService?.RequestCitySnapshot(targetPlayer);
+            PublishSnapshot(force: true);
+        }
+
+        private void ClearSnapshot()
+        {
+            _networkService?.ClearSnapshot();
+            PublishSnapshot(force: true);
+        }
+
+        private void RequestVisit(string targetPlayer)
+        {
+            _networkService?.RequestCityVisit(targetPlayer);
+            PublishSnapshot(force: true);
+        }
+
+        private void LoadVisitedCity()
+        {
+            if (_networkService == null)
+                return;
+
+            var saveName = _networkService.ReadyVisitSaveName;
+            _ = LoadVisitedCityInternalAsync(saveName);
+        }
+
+        private async System.Threading.Tasks.Task LoadVisitedCityInternalAsync(string saveName)
+        {
+            var result = await CityVisitService.TryLoadVisitedCityAsync(saveName);
+            if (!result.Ok)
+            {
+                SetUiMessage(result.Error ?? "Failed to load visited city.");
+                PublishSnapshot(force: true);
+            }
         }
 
         private void UiReady()
@@ -412,11 +480,14 @@ namespace MultiSkyLineII
             sb.Append("\"contractsEnabled\":true,");
             AppendProp(sb, "contractsEnabledDebug", "true"); sb.Append(',');
             sb.Append("\"networkEnabled\":").Append(_networkService.IsNetworkEnabled ? "true" : "false").Append(',');
+            AppendProp(sb, "lanEndpoint", _networkService.LocalLanEndpoint); sb.Append(',');
+            sb.Append("\"passwordProtected\":").Append(_networkService.IsPasswordProtected ? "true" : "false").Append(',');
             AppendProp(sb, "connectedPeers", _networkService.ConnectedPeerCount); sb.Append(',');
             sb.Append("\"clientConnected\":").Append(_networkService.IsClientConnected ? "true" : "false").Append(',');
             AppendProp(sb, "appliedElec", MultiplayerUtilityTransferSystem.AppliedElectricity); sb.Append(',');
             AppendProp(sb, "appliedWater", MultiplayerUtilityTransferSystem.AppliedWater); sb.Append(',');
             AppendProp(sb, "appliedSewage", MultiplayerUtilityTransferSystem.AppliedSewage); sb.Append(',');
+            AppendProp(sb, "appliedGarbage", MultiplayerUtilityTransferSystem.AppliedGarbage); sb.Append(',');
             AppendProp(sb, "exchangeHubCount", MultiplayerUtilityTransferSystem.ExchangeHubCount); sb.Append(',');
             AppendUiStrings(sb, locale); sb.Append(',');
             sb.Append("\"visible\":").Append(_visible ? "true" : "false").Append(',');
@@ -467,7 +538,35 @@ namespace MultiSkyLineII
                 if (i > start) sb.Append(',');
                 AppendString(sb, logs[i]);
             }
-            sb.Append(']');
+            sb.Append("],");
+            var chat = _networkService.GetChatMessages();
+            sb.Append("\"chat\":[");
+            var chatStart = Math.Max(0, chat.Count - 40);
+            for (var i = chatStart; i < chat.Count; i++)
+            {
+                if (i > chatStart) sb.Append(',');
+                var entry = chat[i];
+                sb.Append('{');
+                AppendProp(sb, "time", entry.Timestamp); sb.Append(',');
+                AppendProp(sb, "sender", entry.Sender); sb.Append(',');
+                AppendProp(sb, "text", entry.Message); sb.Append(',');
+                sb.Append("\"isSystem\":").Append(entry.IsSystem ? "true" : "false");
+                sb.Append('}');
+            }
+            sb.Append("],");
+            var snap = _networkService.GetLatestSnapshot();
+            sb.Append("\"snapshot\":{");
+            AppendProp(sb, "seq", snap.Seq); sb.Append(',');
+            AppendProp(sb, "player", snap.Player ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "time", snap.Time ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "dataUrl", string.IsNullOrEmpty(snap.Base64Jpeg) ? string.Empty : "data:image/jpeg;base64," + snap.Base64Jpeg);
+            sb.Append("},");
+            sb.Append("\"visit\":{");
+            AppendProp(sb, "status", _networkService.VisitStatusText ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "progress", _networkService.VisitProgressPercent); sb.Append(',');
+            AppendProp(sb, "readySaveName", _networkService.ReadyVisitSaveName ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "readyPlayer", _networkService.ReadyVisitPlayerName ?? string.Empty);
+            sb.Append('}');
             sb.Append('}');
             return sb.ToString();
         }
@@ -482,6 +581,20 @@ namespace MultiSkyLineII
             AppendProp(sb, "warning_title", L(locale, "ui.warning_title", "Transfer Status")); sb.Append(',');
             AppendProp(sb, "contracts_info", L(locale, "ui.contracts_info", "Contracts adjust power plants / exchange hubs, water pumps, and sewage outlets every simulation tick.")); sb.Append(',');
             AppendProp(sb, "tab_debug", L(locale, "ui.tab_debug", "Debug")); sb.Append(',');
+            AppendProp(sb, "tab_chat", L(locale, "ui.tab_chat", "Chat")); sb.Append(',');
+            AppendProp(sb, "send", L(locale, "ui.send", "Send")); sb.Append(',');
+            AppendProp(sb, "chat_placeholder", L(locale, "ui.chat_placeholder", "Type a message...")); sb.Append(',');
+            AppendProp(sb, "no_chat", L(locale, "ui.no_chat", "No messages yet.")); sb.Append(',');
+            AppendProp(sb, "copy_ip", L(locale, "ui.copy_ip", "Copy IP")); sb.Append(',');
+            AppendProp(sb, "copied_ip", L(locale, "ui.copied_ip", "Copied:")); sb.Append(',');
+            AppendProp(sb, "password_protected", L(locale, "ui.password_protected", "PWD")); sb.Append(',');
+            AppendProp(sb, "view_city", L(locale, "ui.view_city", "View City")); sb.Append(',');
+            AppendProp(sb, "visit_city", L(locale, "ui.visit_city", "Visit 3D City")); sb.Append(',');
+            AppendProp(sb, "refresh_snapshot", L(locale, "ui.refresh_snapshot", "Refresh")); sb.Append(',');
+            AppendProp(sb, "snapshot_title", L(locale, "ui.snapshot_title", "Live City View")); sb.Append(',');
+            AppendProp(sb, "visit_ready", L(locale, "ui.visit_ready", "City ready to visit:")); sb.Append(',');
+            AppendProp(sb, "load_visited_city", L(locale, "ui.load_visited_city", "Load Visited City")); sb.Append(',');
+            AppendProp(sb, "visit_save_warning", L(locale, "ui.visit_save_warning", "Tip: Save your own city first before loading a friend's city.")); sb.Append(',');
             AppendProp(sb, "session", L(locale, "ui.session", "Session")); sb.Append(',');
             AppendProp(sb, "local", L(locale, "ui.local", "Local")); sb.Append(',');
             AppendProp(sb, "population", L(locale, "ui.population", "Population")); sb.Append(',');

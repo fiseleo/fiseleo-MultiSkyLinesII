@@ -159,4 +159,61 @@ public class MultiplayerProtocolCodecTests
         Assert.True(ok);
         Assert.Equal("Error: Seller has no exportable surplus.", message);
     }
+
+    [Fact]
+    public void Auth_And_Chat_RoundTrip_Works()
+    {
+        var authLine = MultiplayerProtocolCodec.SerializeAuth("p@ss|word 123");
+        Assert.True(MultiplayerProtocolCodec.TryParseAuth(authLine, out var pwd));
+        Assert.Equal("p@ss|word 123", pwd);
+
+        var chatLine = MultiplayerProtocolCodec.SerializeChat("Alice", "Hello | world!", isSystem: true);
+        Assert.True(MultiplayerProtocolCodec.TryParseChat(chatLine, out var chat));
+        Assert.Equal("Alice", chat.Sender);
+        Assert.True(chat.IsSystem);
+        Assert.Equal("Hello | world!", chat.Message);
+    }
+
+    [Fact]
+    public void Snapshot_And_Visit_Messages_RoundTrip_Works()
+    {
+        var snapReq = MultiplayerProtocolCodec.SerializeSnapRequest("Alice", "Bob");
+        Assert.True(MultiplayerProtocolCodec.TryParseSnapRequest(snapReq, out var sr, out var st));
+        Assert.Equal("Alice", sr);
+        Assert.Equal("Bob", st);
+
+        var snapData = MultiplayerProtocolCodec.SerializeSnapData("Bob", "Alice", "YWJj");
+        Assert.True(MultiplayerProtocolCodec.TryParseSnapData(snapData, out var sf, out var sto, out var b64));
+        Assert.Equal("Bob", sf);
+        Assert.Equal("Alice", sto);
+        Assert.Equal("YWJj", b64);
+
+        var vReq = MultiplayerProtocolCodec.SerializeVisitRequest("Alice", "Bob");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitRequest(vReq, out var vr, out var vt));
+        Assert.Equal("Alice", vr);
+        Assert.Equal("Bob", vt);
+
+        var vStart = MultiplayerProtocolCodec.SerializeVisitStart("tid1", "Bob", "Alice", "CitySave", 1024, 3);
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitStart(vStart, out var vs));
+        Assert.Equal("tid1", vs.TransferId);
+        Assert.Equal(1024, vs.TotalBytes);
+        Assert.Equal(3, vs.TotalChunks);
+
+        var vChunk = MultiplayerProtocolCodec.SerializeVisitChunk("tid1", 2, "ZGVm");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitChunk(vChunk, out var vc));
+        Assert.Equal(2, vc.ChunkIndex);
+        Assert.Equal("ZGVm", vc.Base64Chunk);
+
+        var vEnd = MultiplayerProtocolCodec.SerializeVisitEnd("tid1", "Bob", "Alice");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitEnd(vEnd, out var veid, out var vef, out var vet));
+        Assert.Equal("tid1", veid);
+        Assert.Equal("Bob", vef);
+        Assert.Equal("Alice", vet);
+
+        var vErr = MultiplayerProtocolCodec.SerializeVisitError("Bob", "Alice", "Too big");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitError(vErr, out var erf, out var ert, out var err));
+        Assert.Equal("Bob", erf);
+        Assert.Equal("Alice", ert);
+        Assert.Equal("Too big", err);
+    }
 }

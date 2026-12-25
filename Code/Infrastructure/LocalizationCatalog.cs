@@ -12,6 +12,19 @@ namespace MultiSkyLineII
     {
         private static readonly object Sync = new object();
         private static readonly Dictionary<string, Dictionary<string, string>> Cache = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private static string _modRootDir;
+
+        public static void SetModRoot(string modRootDir)
+        {
+            if (string.IsNullOrWhiteSpace(modRootDir))
+                return;
+
+            lock (Sync)
+            {
+                _modRootDir = modRootDir.Trim();
+                Cache.Clear();
+            }
+        }
 
         public static string NormalizeLocale(string locale)
         {
@@ -63,17 +76,8 @@ namespace MultiSkyLineII
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                var filePath = Path.Combine(Application.persistentDataPath, "Mods", "MultiSkyLinesII", "Localization", $"{locale}.json");
-                if (!File.Exists(filePath))
-                {
-                    filePath = Path.Combine(Application.persistentDataPath, "Mods", "MultiSkyLineII", "Localization", $"{locale}.json");
-                }
-                if (!File.Exists(filePath))
-                {
-                    var assemblyDir = Path.GetDirectoryName(typeof(LocalizationCatalog).Assembly.Location) ?? string.Empty;
-                    filePath = Path.Combine(assemblyDir, "Localization", $"{locale}.json");
-                }
-                if (!File.Exists(filePath))
+                var filePath = FindLocaleFile(locale);
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                     return map;
 
                 var json = File.ReadAllText(filePath, Encoding.UTF8);
@@ -101,6 +105,46 @@ namespace MultiSkyLineII
             }
 
             return map;
+        }
+
+        private static string FindLocaleFile(string locale)
+        {
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_modRootDir))
+            {
+                candidates.Add(Path.Combine(_modRootDir, "Localization", $"{locale}.json"));
+            }
+
+            if (!string.IsNullOrWhiteSpace(Application.persistentDataPath))
+            {
+                candidates.Add(Path.Combine(Application.persistentDataPath, "Mods", "MultiSkyLinesII", "Localization", $"{locale}.json"));
+                candidates.Add(Path.Combine(Application.persistentDataPath, "Mods", "MultiSkyLineII", "Localization", $"{locale}.json"));
+            }
+
+            try
+            {
+                var location = typeof(LocalizationCatalog).Assembly.Location;
+                if (!string.IsNullOrWhiteSpace(location))
+                {
+                    var assemblyDir = Path.GetDirectoryName(location);
+                    if (!string.IsNullOrWhiteSpace(assemblyDir))
+                    {
+                        candidates.Add(Path.Combine(assemblyDir, "Localization", $"{locale}.json"));
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var path = candidates[i];
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                    return path;
+            }
+
+            return null;
         }
 
         [DataContract]

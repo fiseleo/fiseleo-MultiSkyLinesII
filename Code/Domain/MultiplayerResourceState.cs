@@ -1287,23 +1287,7 @@ namespace MultiSkyLineII
             if (garbageProcessed > 0)
                 return true;
 
-            var hasScanFallback = TryReadGarbageStatsFromSimulationScan(world, out var scanProduction, out var scanCapacity, out var scanProcessed);
-            if (hasScanFallback)
-            {
-                if (garbageProduction <= 0 && scanProduction > 0)
-                    garbageProduction = scanProduction;
-                if (garbageProcessingCapacity <= 0 && scanCapacity > 0)
-                    garbageProcessingCapacity = scanCapacity;
-                if (garbageProcessed <= 0 && scanProcessed > 0)
-                    garbageProcessed = scanProcessed;
-            }
-
-            if (garbageProcessed <= 0)
-            {
-                MaybeLogGarbageDeepScan(world);
-            }
-
-            return hasFast || hasUiFallback || hasScanFallback;
+            return hasFast || hasUiFallback;
         }
 
         private static bool TryReadGarbageStatsFromUiBindings(World world, out int garbageProduction, out int garbageProcessingCapacity, out int garbageProcessed)

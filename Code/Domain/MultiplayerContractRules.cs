@@ -136,6 +136,8 @@ namespace MultiSkyLineII
                     return state.FreshWaterCapacity - state.FreshWaterConsumption;
                 case MultiplayerContractResource.Sewage:
                     return state.SewageCapacity - state.SewageConsumption;
+                case MultiplayerContractResource.Garbage:
+                    return state.GarbageProcessingCapacity - state.GarbageProduction;
                 default:
                     return 0;
             }
@@ -151,6 +153,8 @@ namespace MultiSkyLineII
                     return state.HasWaterOutsideConnection;
                 case MultiplayerContractResource.Sewage:
                     return state.HasSewageOutsideConnection;
+                case MultiplayerContractResource.Garbage:
+                    return true;
                 default:
                     return false;
             }
@@ -197,6 +201,10 @@ namespace MultiSkyLineII
                 case MultiplayerContractResource.Sewage:
                     seller.SewageCapacity = Math.Max(0, seller.SewageCapacity - units);
                     buyer.SewageFulfilledConsumption = Math.Min(buyer.SewageConsumption, buyer.SewageFulfilledConsumption + units);
+                    break;
+                case MultiplayerContractResource.Garbage:
+                    seller.GarbageProcessingCapacity = Math.Max(0, seller.GarbageProcessingCapacity - units);
+                    buyer.GarbageProcessed = Math.Min(buyer.GarbageProduction, buyer.GarbageProcessed + units);
                     break;
             }
         }

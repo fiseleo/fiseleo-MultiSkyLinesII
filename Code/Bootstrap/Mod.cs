@@ -45,6 +45,26 @@ namespace MultiSkyLineII
             ModDiagnostics.Write("Registered NativeUiBootstrapSystem at UIUpdate.");
             ModDiagnostics.Info(nameof(OnLoad));
 
+            string modAssetDir = null;
+            if (GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
+            {
+                modAssetDir = Path.GetDirectoryName(asset.path);
+                if (!string.IsNullOrWhiteSpace(modAssetDir))
+                {
+                    LocalizationCatalog.SetModRoot(modAssetDir);
+                }
+                DisplayVersion = ResolveDisplayVersion(asset.path);
+                ModDiagnostics.Info($"Current mod asset at {asset.path}");
+                ModDiagnostics.Info($"Resolved mod version for HUD: {DisplayVersion}");
+                ModDiagnostics.Write($"Asset path: {asset.path}");
+                ModDiagnostics.Write($"DisplayVersion: {DisplayVersion}");
+            }
+            else
+            {
+                DisplayVersion = ResolveAssemblyDisplayVersion();
+                ModDiagnostics.Write($"DisplayVersion from assembly: {DisplayVersion}");
+            }
+
             _settings = new MultiplayerSettings(this);
             MultiplayerSettingsStorage.Load(_settings);
             if (_settings.Port < 1 || _settings.Port > 65535)
@@ -59,35 +79,21 @@ namespace MultiSkyLineII
             RefreshLocalizationSource();
             _settings.RegisterInOptionsUI();
             SetCurrentLocale(_settings.CurrentLocale);
-            ModDiagnostics.Write($"Settings loaded: locale={CurrentLocale}");
+            ModDiagnostics.Write($"Settings loaded: locale={CurrentLocale}, modRoot={modAssetDir ?? "<none>"}");
             MultiplayerSettingsStorage.Save(_settings);
             _settings.onSettingsApplied += OnSettingsApplied;
 
             _network = new MultiplayerNetworkService(GetLocalState);
             _network.Start(_settings);
             ModDiagnostics.Write("Network service started.");
-            if (GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
-            {
-                DisplayVersion = ResolveDisplayVersion(asset.path);
-                ModDiagnostics.Info($"Current mod asset at {asset.path}");
-                ModDiagnostics.Info($"Resolved mod version for HUD: {DisplayVersion}");
-                ModDiagnostics.Write($"Asset path: {asset.path}");
-                ModDiagnostics.Write($"DisplayVersion: {DisplayVersion}");
-            }
-            else
-            {
-                DisplayVersion = ResolveAssemblyDisplayVersion();
-                ModDiagnostics.Write($"DisplayVersion from assembly: {DisplayVersion}");
-            }
 
             try
             {
-                var modsRoot = Path.Combine(Application.persistentDataPath, "Mods");
-                var deployedDir = Path.Combine(modsRoot, ModFolderName);
-                var legacyDir = Path.Combine(modsRoot, LegacyModFolderName);
-                ModDiagnostics.Write($"UI file check: {Path.Combine(deployedDir, "MultiSkyLinesII.mjs")} exists={File.Exists(Path.Combine(deployedDir, "MultiSkyLinesII.mjs"))}");
-                ModDiagnostics.Write($"UI file check: {Path.Combine(deployedDir, "mod.json")} exists={File.Exists(Path.Combine(deployedDir, "mod.json"))}");
-                ModDiagnostics.Write($"UI file check (legacy): {Path.Combine(legacyDir, "MultiSkyLineII.mjs")} exists={File.Exists(Path.Combine(legacyDir, "MultiSkyLineII.mjs"))}");
+                var checkDir = !string.IsNullOrWhiteSpace(modAssetDir)
+                    ? modAssetDir
+                    : Path.Combine(Application.persistentDataPath, "Mods", ModFolderName);
+                ModDiagnostics.Write($"UI file check: {Path.Combine(checkDir, "MultiSkyLinesII.mjs")} exists={File.Exists(Path.Combine(checkDir, "MultiSkyLinesII.mjs"))}");
+                ModDiagnostics.Write($"UI file check: {Path.Combine(checkDir, "mod.json")} exists={File.Exists(Path.Combine(checkDir, "mod.json"))}");
             }
             catch (Exception e)
             {
