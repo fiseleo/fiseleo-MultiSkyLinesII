@@ -44,4 +44,18 @@ assert(
   "Unexpected callback translator detected; risk of `t is not a function` regression."
 );
 
+// Ensure CS2 UI module exports hasCSS and completed contracts UI.
+assert(
+  source.includes("export const hasCSS"),
+  "UI module must export `hasCSS` for CS2 1.7."
+);
+assert(
+  source.includes("effectiveUnitsPerTick"),
+  "ContractsTab must display `effectiveUnitsPerTick` delivery status."
+);
+assert(
+  !source.includes("not functional yet"),
+  "Obsolete 'not functional yet' warning should be removed."
+);
+
 console.log("UI regression checks passed.");

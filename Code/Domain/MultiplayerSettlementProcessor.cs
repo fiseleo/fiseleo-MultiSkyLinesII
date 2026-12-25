@@ -18,6 +18,7 @@ namespace MultiSkyLineII
             public Func<string, string> NormalizePlayerName;
             public Func<MultiplayerResourceState, MultiplayerContractResource, bool> CanUseTransferInfrastructure;
             public Func<MultiplayerContractResource, MultiplayerResourceState, int> GetSellerAvailable;
+            public Func<MultiplayerContractResource, MultiplayerResourceState, int> GetSellerSignedSurplus;
             public Func<string, MultiplayerContractResource, int> GetCommittedOutgoingUnits;
             public Action<string> AddDebugLog;
             public Action<int> QueuePendingLocalMoneyDelta;
@@ -84,7 +85,9 @@ namespace MultiSkyLineII
                     continue;
                 }
 
-                var available = context.GetSellerAvailable(contract.Resource, seller);
+                var available = context.GetSellerSignedSurplus != null
+                    ? context.GetSellerSignedSurplus(contract.Resource, seller)
+                    : context.GetSellerAvailable(contract.Resource, seller);
                 var committedOutgoing = context.GetCommittedOutgoingUnits(contract.SellerPlayer, contract.Resource);
                 var baselineAvailable = available + committedOutgoing;
                 if (baselineAvailable < contract.UnitsPerTick)

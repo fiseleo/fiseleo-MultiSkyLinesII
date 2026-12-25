@@ -1,29 +1,18 @@
 # MS2 - MultiSkyLines II
 
-Bring your cities together with a real-time multiplayer resource trading experience.
-
-### Current status
-- Prototype / Work in progress
-- Features are evolving quickly
-- Multiplayer sessions may still have bugs
-- Contracts are still under active development and are not reliable yet
+Bring your cities together with a real-time multiplayer resource trading experience for Cities: Skylines II 1.7.
 
 ### Main features
-- Host / Client multiplayer mode
-- Live multiplayer HUD to monitor connected players' city information in real time
-- Real-time city stats (population, money, utilities, simulation state)
-- Network and session diagnostics in the Debug tab
-- Contract system for Electricity, Water, and Sewage (experimental / in development)
-- Per-tick settlements and synchronized contract events
+- Multi-client Host / Client multiplayer mode (TCP, default port `25565`)
+- Live multiplayer HUD (`F8` or top-right `MS2` button) with connection status, simulation date/speed, population, treasury, utilities, waste stats, and border connection indicators
+- Real-time ECS resource contracts for Electricity, Fresh Water, and Sewage applied before each flow simulation tick (`MultiplayerUtilityTransferSystem`)
+- `MS2 Exchange Hub` building prefab configured as a zero-upkeep power injection hub for imported electricity
+- Public and targeted player-to-player contract offers with seller withdrawal, live delivery status, and host-to-client feedback notices
+- Per-tick money settlements with reconnect replay protection and signed surplus validation
+- Full localization in English (`en-US`), French (`fr-FR`), and Traditional Chinese (`zh-HANT`)
 
 ### Quick start
-1. Open the mod settings and configure Host or Client mode.
+1. Open Options -> **MS2 - Multiplayer**, enable networking, and configure Host or Client mode.
 2. Keep port `25565` open and reachable for remote clients.
-3. Start or join a city session.
-4. Press `F8` in-game to open/close the multiplayer HUD.
-
-### Notes
-- This mod is not considered stable yet.
-- For remote play, use the host public/local IP (not localhost).
-- If anything desyncs, check the HUD Debug tab logs first.
-- Contracts can produce incorrect behavior for now; use them as test/preview functionality.
+3. Load a city session and press `F8` or click **MS2** in the top-right corner.
+4. For Electricity imports, optionally place an **MS2 Exchange Hub** (otherwise existing power plants or outside trade edges are used as fallback).

@@ -2,6 +2,7 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using Game.Settings;
+using Game.Simulation;
 using System;
 using System.IO;
 using System.Reflection;
@@ -38,6 +39,8 @@ namespace MultiSkyLineII
             ModDiagnostics.Write("Registered ExchangeHubPrefabBootstrapSystem at PrefabUpdate.");
             updateSystem.UpdateAt<BuildingPlacementDiagnosticsSystem>(SystemUpdatePhase.GameSimulation);
             ModDiagnostics.Write("Registered BuildingPlacementDiagnosticsSystem at GameSimulation.");
+            updateSystem.UpdateBefore<MultiplayerUtilityTransferSystem, ElectricityFlowSystem>(SystemUpdatePhase.GameSimulation);
+            ModDiagnostics.Write("Registered MultiplayerUtilityTransferSystem before ElectricityFlowSystem at GameSimulation.");
             updateSystem.UpdateAt<NativeUiBootstrapSystem>(SystemUpdatePhase.UIUpdate);
             ModDiagnostics.Write("Registered NativeUiBootstrapSystem at UIUpdate.");
             ModDiagnostics.Info(nameof(OnLoad));
@@ -52,11 +55,7 @@ namespace MultiSkyLineII
             {
                 _settings.PlayerName = MultiplayerSettings.CreateRandomPlayerName();
             }
-            if (!string.Equals(_settings.CurrentLocale, "en-US", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(_settings.CurrentLocale, "fr-FR", StringComparison.OrdinalIgnoreCase))
-            {
-                _settings.CurrentLocale = "en-US";
-            }
+            _settings.CurrentLocale = LocalizationCatalog.NormalizeLocale(_settings.CurrentLocale);
             RefreshLocalizationSource();
             _settings.RegisterInOptionsUI();
             SetCurrentLocale(_settings.CurrentLocale);
@@ -111,6 +110,7 @@ namespace MultiSkyLineII
 
             _network?.Dispose();
             _network = null;
+            MultiplayerUtilityTransferSystem.ResetTargets();
             DestroyNativeUiBridge();
             UnregisterLocalizationSource();
             _localeSource = null;
@@ -138,11 +138,7 @@ namespace MultiSkyLineII
                 {
                     _settings.PlayerName = MultiplayerSettings.CreateRandomPlayerName();
                 }
-                if (!string.Equals(_settings.CurrentLocale, "en-US", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(_settings.CurrentLocale, "fr-FR", StringComparison.OrdinalIgnoreCase))
-                {
-                    _settings.CurrentLocale = "en-US";
-                }
+                _settings.CurrentLocale = LocalizationCatalog.NormalizeLocale(_settings.CurrentLocale);
 
                 SetCurrentLocale(_settings.CurrentLocale);
                 ModDiagnostics.Write($"Settings applied: locale={CurrentLocale}");

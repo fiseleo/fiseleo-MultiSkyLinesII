@@ -1,5 +1,14 @@
 const path = require("path");
+const webpack = require("webpack");
+const TerserPlugin = require("terser-webpack-plugin");
 const mod = require("./mod.json");
+
+const BANNER = `Cities: Skylines II UI Module
+
+Id: ${mod.id}
+Author: ${mod.author}
+Version: ${mod.version}
+Dependencies: ${Array.isArray(mod.dependencies) ? mod.dependencies.join(",") : ""}`;
 
 const userDataPath = process.env.CSII_USERDATAPATH;
 if (!userDataPath) {
@@ -42,5 +51,24 @@ module.exports = {
     "cs2/input": "cs2/input",
     "cs2/utils": "cs2/utils",
     "cohtml/cohtml": "cohtml/cohtml"
+  },
+  plugins: [
+    new webpack.BannerPlugin({
+      banner: BANNER,
+      raw: false,
+      entryOnly: true
+    })
+  ],
+  optimization: {
+    minimizer: [
+      new TerserPlugin({
+        extractComments: false,
+        terserOptions: {
+          format: {
+            comments: /^!/
+          }
+        }
+      })
+    ]
   }
 };

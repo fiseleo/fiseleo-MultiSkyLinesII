@@ -143,4 +143,94 @@ public class MultiplayerContractRulesTests
         Assert.Empty(proposals);
         Assert.Empty(contracts);
     }
+
+    [Fact]
+    public void TryApplyProposalDecision_SellerCanWithdrawPublicProposal()
+    {
+        var proposals = new List<MultiplayerContractProposal>
+        {
+            new MultiplayerContractProposal
+            {
+                Id = "p-pub",
+                SellerPlayer = "Seller",
+                BuyerPlayer = string.Empty,
+                Resource = MultiplayerContractResource.Electricity,
+                UnitsPerTick = 50,
+                PricePerTick = 100,
+                CreatedUtc = DateTime.UtcNow
+            }
+        };
+        var contracts = new List<MultiplayerContract>();
+
+        var ok = MultiplayerContractRules.TryApplyProposalDecision(
+            proposals,
+            contracts,
+            "p-pub",
+            "Seller",
+            accept: false,
+            s => s,
+            _ => true,
+            _ => { },
+            proposalTimeoutSeconds: 120,
+            out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Empty(proposals);
+        Assert.Empty(contracts);
+    }
+
+    [Fact]
+    public void TryApplyProposalDecision_SellerCanWithdrawTargetedProposal()
+    {
+        var proposals = new List<MultiplayerContractProposal>
+        {
+            new MultiplayerContractProposal
+            {
+                Id = "p-tgt",
+                SellerPlayer = "Seller",
+                BuyerPlayer = "Buyer",
+                Resource = MultiplayerContractResource.FreshWater,
+                UnitsPerTick = 20,
+                PricePerTick = 50,
+                CreatedUtc = DateTime.UtcNow
+            }
+        };
+        var contracts = new List<MultiplayerContract>();
+
+        var ok = MultiplayerContractRules.TryApplyProposalDecision(
+            proposals,
+            contracts,
+            "p-tgt",
+            "Seller",
+            accept: false,
+            s => s,
+            _ => true,
+            _ => { },
+            proposalTimeoutSeconds: 120,
+            out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Empty(proposals);
+        Assert.Empty(contracts);
+    }
+
+    [Fact]
+    public void GetSellerSignedSurplus_ReturnsNegativeOnDeficit()
+    {
+        var state = new MultiplayerResourceState
+        {
+            ElectricityProduction = 80,
+            ElectricityConsumption = 120,
+            FreshWaterCapacity = 50,
+            FreshWaterConsumption = 75,
+            SewageCapacity = 100,
+            SewageConsumption = 40
+        };
+
+        Assert.Equal(-40, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.Electricity, state));
+        Assert.Equal(-25, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.FreshWater, state));
+        Assert.Equal(60, MultiplayerContractRules.GetSellerSignedSurplus(MultiplayerContractResource.Sewage, state));
+    }
 }

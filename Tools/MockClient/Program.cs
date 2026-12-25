@@ -127,6 +127,13 @@ var readTask = Task.Run(async () =>
             continue;
         }
 
+        if (line.StartsWith("NOTICE|", StringComparison.Ordinal))
+        {
+            var notice = Uri.UnescapeDataString(line.Substring("NOTICE|".Length));
+            Console.WriteLine($"[NOTICE] {notice}");
+            continue;
+        }
+
         if (line.StartsWith("LIST|", StringComparison.Ordinal))
         {
             Console.WriteLine("[RX] snapshot");
@@ -354,7 +361,8 @@ static string SerializeState(LocalState s)
         s.IsPaused ? 1 : 0, s.SimulationSpeed, date,
         s.HasElectricityOutsideConnection ? 1 : 0,
         s.HasWaterOutsideConnection ? 1 : 0,
-        s.HasSewageOutsideConnection ? 1 : 0);
+        s.HasSewageOutsideConnection ? 1 : 0,
+        0, 0, 0);
 }
 
 static bool TryParsePingReq(string line, out long id)

@@ -17,6 +17,9 @@ namespace MultiSkyLineII
         {
             if (string.Equals(locale, "fr-FR", StringComparison.OrdinalIgnoreCase))
                 return "fr-FR";
+            if (string.Equals(locale, "zh-HANT", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(locale, "zh-TW", StringComparison.OrdinalIgnoreCase))
+                return "zh-HANT";
             return "en-US";
         }
 
@@ -64,6 +67,11 @@ namespace MultiSkyLineII
                 if (!File.Exists(filePath))
                 {
                     filePath = Path.Combine(Application.persistentDataPath, "Mods", "MultiSkyLineII", "Localization", $"{locale}.json");
+                }
+                if (!File.Exists(filePath))
+                {
+                    var assemblyDir = Path.GetDirectoryName(typeof(LocalizationCatalog).Assembly.Location) ?? string.Empty;
+                    filePath = Path.Combine(assemblyDir, "Localization", $"{locale}.json");
                 }
                 if (!File.Exists(filePath))
                     return map;

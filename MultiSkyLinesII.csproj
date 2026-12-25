@@ -122,7 +122,7 @@
         <DotNet6RuntimeCount>$([System.IO.Directory]::GetDirectories('$(DotNet6RuntimeRoot)', '6.0.*').Length)</DotNet6RuntimeCount>
     </PropertyGroup>
 
-    <Target Name="RunModPostProcessor" AfterTargets="AfterBuild" Condition="'$(NeedBuild)'">
+    <Target Name="RunModPostProcessor" AfterTargets="AfterBuild" BeforeTargets="DeployWIP" Condition="'$(NeedBuild)'">
         <Error Condition="!Exists('$(ModPostProcessorFullPath)')" Text="Post processor not found, please check the path: $(ModPostProcessorFullPath)"/>
         <PropertyGroup>
             <UnityModProjectCacheReady>false</UnityModProjectCacheReady>
@@ -134,9 +134,9 @@
         <Exec Condition="'$(DotNet6RuntimeCount)'!='0' and '$(UnityModProjectCacheReady)'=='true'" Command="$(ModPostProcessorArgs)" LogStandardErrorAsError="true"/>
     </Target>
 
-    <Target Name="BuildUiModule" AfterTargets="AfterBuild" Condition="'$(NeedBuild)' and Exists('UI\\package.json')">
+    <Target Name="BuildUiModule" AfterTargets="DeployWIP" Condition="'$(NeedBuild)' and Exists('UI\\package.json')">
         <Message Text="Build UI module (UI\\package.json)." Importance="high"/>
-        <Exec Command="npm run build --prefix UI" LogStandardErrorAsError="true"/>
+        <Exec Command="npm run build --prefix UI" EnvironmentVariables="CSII_USERDATAPATH=$(UserDataPath)"/>
     </Target>
 
     <Target Name="SetupPublishMarkdown" BeforeTargets="BeforeBuild">

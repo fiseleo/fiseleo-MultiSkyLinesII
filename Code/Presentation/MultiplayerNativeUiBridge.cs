@@ -35,6 +35,7 @@ namespace MultiSkyLineII
         private bool _cachedInGameplay;
         private DateTime _nextGameplayCheckUtc;
         private long _perfSeq;
+        private bool _inputErrorLogged;
 
         public void Initialize(MultiplayerNetworkService networkService)
         {
@@ -55,6 +56,12 @@ namespace MultiSkyLineII
                 RegisterBindings();
             }
 
+            if (_networkService.TryDequeueRemoteNotice(out var remoteNotice))
+            {
+                SetUiMessage(remoteNotice);
+                PublishSnapshot(force: true);
+            }
+
             var nowForGameplay = DateTime.UtcNow;
             if (nowForGameplay >= _nextGameplayCheckUtc)
             {
@@ -69,7 +76,7 @@ namespace MultiSkyLineII
                 SetVisible(false, inGameplay);
                 toggledThisFrame = true;
             }
-            else if (inGameplay && Input.GetKeyDown(KeyCode.F8))
+            else if (inGameplay && IsToggleKeyDown())
             {
                 ModDiagnostics.Write($"NativeUiBridge F8 detected (inGameplay=1, currentVisible={_visible})");
                 SetVisible(!_visible, inGameplay);
@@ -103,6 +110,23 @@ namespace MultiSkyLineII
             {
                 _uiHandshakeTimeoutLogged = true;
                 ModDiagnostics.Write("NativeUiBridge warning: UI handshake was not received within timeout. JS UI module likely not mounted by game.");
+            }
+        }
+
+        private bool IsToggleKeyDown()
+        {
+            try
+            {
+                return Input.GetKeyDown(KeyCode.F8);
+            }
+            catch (Exception e)
+            {
+                if (!_inputErrorLogged)
+                {
+                    _inputErrorLogged = true;
+                    ModDiagnostics.Warn($"Legacy Input.GetKeyDown(F8) unavailable: {e.Message}. Use the MS2 HUD button instead.");
+                }
+                return false;
             }
         }
 
@@ -229,7 +253,10 @@ namespace MultiSkyLineII
                 Mathf.Max(1, pricePerTick),
                 out var error);
 
-            SetUiMessage(ok ? "Demande envoyee." : $"Erreur: {error}");
+            var locale = LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
+            SetUiMessage(ok
+                ? L(locale, "msg.offer_sent", "Offer sent.")
+                : $"{L(locale, "msg.error_prefix", "Error:")} {error}");
             PublishSnapshot(force: true);
         }
 
@@ -254,7 +281,19 @@ namespace MultiSkyLineII
                 return;
 
             var ok = _networkService.TryRespondToProposal(id, accept, out var error);
-            SetUiMessage(ok ? (accept ? "Demande acceptee." : "Demande refusee.") : $"Erreur: {error}");
+            var locale = LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
+            if (!ok)
+            {
+                SetUiMessage($"{L(locale, "msg.error_prefix", "Error:")} {error}");
+            }
+            else if (accept)
+            {
+                SetUiMessage(L(locale, "msg.proposal_accepted", "Proposal accepted."));
+            }
+            else
+            {
+                SetUiMessage(L(locale, "msg.proposal_rejected", "Proposal rejected / withdrawn."));
+            }
             PublishSnapshot(force: true);
         }
 
@@ -264,7 +303,10 @@ namespace MultiSkyLineII
                 return;
 
             var ok = _networkService.TryCancelContract(id, out var error);
-            SetUiMessage(ok ? "Contrat annule." : $"Erreur: {error}");
+            var locale = LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
+            SetUiMessage(ok
+                ? L(locale, "msg.contract_cancelled", "Contract cancelled.")
+                : $"{L(locale, "msg.error_prefix", "Error:")} {error}");
             PublishSnapshot(force: true);
         }
 
@@ -369,6 +411,13 @@ namespace MultiSkyLineII
             AppendProp(sb, "uiLocale", locale); sb.Append(',');
             sb.Append("\"contractsEnabled\":true,");
             AppendProp(sb, "contractsEnabledDebug", "true"); sb.Append(',');
+            sb.Append("\"networkEnabled\":").Append(_networkService.IsNetworkEnabled ? "true" : "false").Append(',');
+            AppendProp(sb, "connectedPeers", _networkService.ConnectedPeerCount); sb.Append(',');
+            sb.Append("\"clientConnected\":").Append(_networkService.IsClientConnected ? "true" : "false").Append(',');
+            AppendProp(sb, "appliedElec", MultiplayerUtilityTransferSystem.AppliedElectricity); sb.Append(',');
+            AppendProp(sb, "appliedWater", MultiplayerUtilityTransferSystem.AppliedWater); sb.Append(',');
+            AppendProp(sb, "appliedSewage", MultiplayerUtilityTransferSystem.AppliedSewage); sb.Append(',');
+            AppendProp(sb, "exchangeHubCount", MultiplayerUtilityTransferSystem.ExchangeHubCount); sb.Append(',');
             AppendUiStrings(sb, locale); sb.Append(',');
             sb.Append("\"visible\":").Append(_visible ? "true" : "false").Append(',');
             sb.Append("\"states\":[");
@@ -389,6 +438,7 @@ namespace MultiSkyLineII
                 AppendProp(sb, "buyer", c.BuyerPlayer); sb.Append(',');
                 AppendProp(sb, "resource", (int)c.Resource); sb.Append(',');
                 AppendProp(sb, "unitsPerTick", c.UnitsPerTick); sb.Append(',');
+                AppendProp(sb, "effectiveUnitsPerTick", c.EffectiveUnitsPerTick); sb.Append(',');
                 AppendProp(sb, "pricePerTick", c.PricePerTick);
                 sb.Append('}');
             }
@@ -429,11 +479,33 @@ namespace MultiSkyLineII
             AppendProp(sb, "close", L(locale, "ui.close", "Close")); sb.Append(',');
             AppendProp(sb, "tab_overview", L(locale, "ui.tab_overview", "Players")); sb.Append(',');
             AppendProp(sb, "tab_contracts", L(locale, "ui.tab_contracts", "Contracts")); sb.Append(',');
-            AppendProp(sb, "warning_title", L(locale, "ui.warning_title", "Warning")); sb.Append(',');
-            AppendProp(sb, "contracts_warning", L(locale, "ui.contracts_warning", "Warning: contracts are currently under development and are not functional yet. This is difficult to implement because the game was not designed for this feature.")); sb.Append(',');
+            AppendProp(sb, "warning_title", L(locale, "ui.warning_title", "Transfer Status")); sb.Append(',');
+            AppendProp(sb, "contracts_info", L(locale, "ui.contracts_info", "Contracts adjust power plants / exchange hubs, water pumps, and sewage outlets every simulation tick.")); sb.Append(',');
             AppendProp(sb, "tab_debug", L(locale, "ui.tab_debug", "Debug")); sb.Append(',');
             AppendProp(sb, "session", L(locale, "ui.session", "Session")); sb.Append(',');
             AppendProp(sb, "local", L(locale, "ui.local", "Local")); sb.Append(',');
+            AppendProp(sb, "population", L(locale, "ui.population", "Population")); sb.Append(',');
+            AppendProp(sb, "ping", L(locale, "ui.ping", "Ping")); sb.Append(',');
+            AppendProp(sb, "paused", L(locale, "ui.paused", "Paused")); sb.Append(',');
+            AppendProp(sb, "status_disabled", L(locale, "ui.status_disabled", "Network disabled (enable in Options -> MS2)")); sb.Append(',');
+            AppendProp(sb, "status_host_listening", L(locale, "ui.status_host_listening", "Hosting")); sb.Append(',');
+            AppendProp(sb, "status_client_connected", L(locale, "ui.status_client_connected", "Connected")); sb.Append(',');
+            AppendProp(sb, "status_client_connecting", L(locale, "ui.status_client_connecting", "Connecting...")); sb.Append(',');
+            AppendProp(sb, "peers_count", L(locale, "ui.peers_count", "Peers")); sb.Append(',');
+            AppendProp(sb, "transfer_status_title", L(locale, "ui.transfer_status_title", "Active ECS Transfers")); sb.Append(',');
+            AppendProp(sb, "exchange_hubs", L(locale, "ui.exchange_hubs", "Exchange Hubs")); sb.Append(',');
+            AppendProp(sb, "border_connections", L(locale, "ui.border_connections", "Borders")); sb.Append(',');
+            AppendProp(sb, "target_buyer", L(locale, "ui.target_buyer", "Target")); sb.Append(',');
+            AppendProp(sb, "target_public", L(locale, "ui.target_public", "PUBLIC (Any player)")); sb.Append(',');
+            AppendProp(sb, "change_target", L(locale, "ui.change_target", "Change target")); sb.Append(',');
+            AppendProp(sb, "resource_label", L(locale, "ui.resource_label", "Resource")); sb.Append(',');
+            AppendProp(sb, "max_sellable", L(locale, "ui.max_sellable", "Max sellable")); sb.Append(',');
+            AppendProp(sb, "quantity_label", L(locale, "ui.quantity_label", "Quantity")); sb.Append(',');
+            AppendProp(sb, "price_label", L(locale, "ui.price_label", "Price")); sb.Append(',');
+            AppendProp(sb, "withdraw", L(locale, "ui.withdraw", "Withdraw")); sb.Append(',');
+            AppendProp(sb, "delivering", L(locale, "ui.delivering", "Delivering")); sb.Append(',');
+            AppendProp(sb, "waiting_settlement", L(locale, "ui.waiting_settlement", "Waiting for settlement")); sb.Append(',');
+            AppendProp(sb, "log_lines", L(locale, "ui.log_lines", "lines")); sb.Append(',');
             AppendProp(sb, "active_contracts", L(locale, "ui.active_contracts", "Active contracts")); sb.Append(',');
             AppendProp(sb, "pending_proposals", L(locale, "ui.pending_proposals", "Pending proposals")); sb.Append(',');
             AppendProp(sb, "none_active_contracts", L(locale, "ui.none_active_contracts", "No active contracts.")); sb.Append(',');

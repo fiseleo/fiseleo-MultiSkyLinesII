@@ -20,13 +20,23 @@ namespace MultiSkyLineII
         private TcpListener _listener;
         private TcpClient _client;
         private readonly object _sync = new object();
+        private sealed class HostClientSession
+        {
+            public TcpClient Client;
+            public readonly ConcurrentQueue<string> Outbound = new ConcurrentQueue<string>();
+            public long MinSettlementId;
+            public string RemotePlayerName;
+        }
+
         private readonly Dictionary<string, MultiplayerResourceState> _remoteStates = new Dictionary<string, MultiplayerResourceState>(StringComparer.OrdinalIgnoreCase);
-        private readonly List<TcpClient> _hostClients = new List<TcpClient>();
+        private readonly List<HostClientSession> _hostSessions = new List<HostClientSession>();
         private readonly List<MultiplayerContract> _contracts = new List<MultiplayerContract>();
         private readonly List<MultiplayerContractProposal> _pendingProposals = new List<MultiplayerContractProposal>();
         private readonly Dictionary<string, int> _contractEffectiveUnits = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _contractFailureCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentQueue<string> _outboundMessages = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<string> _remoteNotices = new ConcurrentQueue<string>();
+        private volatile bool _clientConnected;
         private readonly List<string> _debugLog = new List<string>();
         private readonly List<SettlementEvent> _settlementHistory = new List<SettlementEvent>();
         private MultiplayerResourceState? _authoritativeLocalState;
@@ -59,10 +69,27 @@ namespace MultiSkyLineII
         }
 
         public bool IsRunning => _cts != null;
+        public bool IsNetworkEnabled => _cts != null;
         public bool IsHost { get; private set; }
+        public bool IsClientConnected => !IsHost && _clientConnected;
+        public int ConnectedPeerCount
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return IsHost ? _hostSessions.Count : (_clientConnected ? 1 : 0);
+                }
+            }
+        }
         public string DestinationEndpoint => IsHost
             ? $"{_configuredBindAddress}:{_configuredPort}"
             : $"{_configuredServerAddress}:{_configuredPort}";
+
+        public bool TryDequeueRemoteNotice(out string notice)
+        {
+            return _remoteNotices.TryDequeue(out notice);
+        }
 
         public IReadOnlyList<string> GetDebugLogLines()
         {
@@ -188,12 +215,12 @@ namespace MultiSkyLineII
                 {
                     _client?.Close();
                     _client?.Dispose();
-                    foreach (var c in _hostClients)
+                    foreach (var session in _hostSessions)
                     {
                         try
                         {
-                            c.Close();
-                            c.Dispose();
+                            session.Client?.Close();
+                            session.Client?.Dispose();
                         }
                         catch
                         {
@@ -219,7 +246,7 @@ namespace MultiSkyLineII
                 _cts?.Dispose();
                 _cts = null;
                 _remoteStates.Clear();
-                _hostClients.Clear();
+                _hostSessions.Clear();
                 _contracts.Clear();
                 _pendingProposals.Clear();
                 _contractEffectiveUnits.Clear();
@@ -230,7 +257,10 @@ namespace MultiSkyLineII
                 _pendingLocalMoneyDelta = 0;
                 _nextSettlementEventId = 1;
                 _lastAppliedSettlementEventId = 0;
+                _clientConnected = false;
                 while (_outboundMessages.TryDequeue(out _)) { }
+                while (_remoteNotices.TryDequeue(out _)) { }
+                MultiplayerUtilityTransferSystem.ResetTargets();
                 IsHost = false;
                 AddDebugLog("Network stopped.");
             }
@@ -256,12 +286,17 @@ namespace MultiSkyLineII
                     var accepted = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
                     ModDiagnostics.Info("Client connected to host.");
                     AddDebugLog($"Peer connected: {accepted.Client.RemoteEndPoint}");
+                    HostClientSession session;
                     lock (_sync)
                     {
-                        _hostClients.Add(accepted);
+                        session = new HostClientSession
+                        {
+                            Client = accepted,
+                            MinSettlementId = _nextSettlementEventId - 1
+                        };
+                        _hostSessions.Add(session);
                     }
-                    ReplaceClient(accepted);
-                    _ = Task.Run(() => HandleConnectedClient(accepted, token), token);
+                    _ = Task.Run(() => HandleConnectedClient(accepted, session, token), token);
                 }
             }
             catch (ObjectDisposedException)
@@ -290,7 +325,8 @@ namespace MultiSkyLineII
                     ModDiagnostics.Info("Connected to host.");
                     AddDebugLog($"Client connected to {serverAddress}:{port}");
                     ReplaceClient(client);
-                    await HandleConnectedClient(client, token).ConfigureAwait(false);
+                    _clientConnected = true;
+                    await HandleConnectedClient(client, null, token).ConfigureAwait(false);
                 }
                 catch (SocketException e)
                 {
@@ -310,6 +346,7 @@ namespace MultiSkyLineII
                 }
                 finally
                 {
+                    _clientConnected = false;
                     try
                     {
                         client?.Close();
@@ -334,12 +371,13 @@ namespace MultiSkyLineII
             }
         }
 
-        private async Task HandleConnectedClient(TcpClient client, CancellationToken token)
+        private async Task HandleConnectedClient(TcpClient client, HostClientSession hostSession, CancellationToken token)
         {
             string remoteName = null;
             var pendingPings = new Dictionary<long, DateTime>();
             long pingSequence = 0;
             var currentRttMs = -1;
+            var outboundQueue = hostSession != null ? hostSession.Outbound : _outboundMessages;
             try
             {
                 AddDebugLog($"Session start with {client.Client.RemoteEndPoint}");
@@ -354,7 +392,7 @@ namespace MultiSkyLineII
 
                     while (!token.IsCancellationRequested && client.Connected)
                     {
-                        while (_outboundMessages.TryDequeue(out var pending))
+                        while (outboundQueue.TryDequeue(out var pending))
                         {
                             await writer.WriteLineAsync(pending).ConfigureAwait(false);
                         }
@@ -393,6 +431,10 @@ namespace MultiSkyLineII
                                 AddDebugLog($"RX STATE from {remote.Name} pop={remote.Population} money={remote.Money}");
                                 lock (_sync)
                                 {
+                                    if (hostSession != null)
+                                    {
+                                        hostSession.RemotePlayerName = remote.Name;
+                                    }
                                     _remoteStates[remote.Name] = remote;
                                 }
                             }
@@ -473,58 +515,132 @@ namespace MultiSkyLineII
                                     }
                                 }
                             }
+                            else if (!IsHost && TryParseNotice(line, out var notice))
+                            {
+                                AddDebugLog($"RX NOTICE: {notice}");
+                                if (!string.IsNullOrWhiteSpace(notice))
+                                {
+                                    _remoteNotices.Enqueue(notice);
+                                }
+                            }
                             else if (IsHost && TryParseContractRequest(line, out var proposal))
                             {
                                 AddDebugLog($"RX CONTRACTREQ seller={proposal.SellerPlayer} buyer={(string.IsNullOrWhiteSpace(proposal.BuyerPlayer) ? "ANY" : proposal.BuyerPlayer)} units={proposal.UnitsPerTick}");
+                                string reqNotice = null;
                                 lock (_sync)
                                 {
-                                    if (TryGetStateByPlayer(proposal.SellerPlayer, out var sellerState) &&
-                                        CanUseTransferInfrastructure(sellerState, proposal.Resource))
+                                    if (proposal.UnitsPerTick <= 0 || proposal.PricePerTick <= 0)
                                     {
+                                        reqNotice = "Invalid contract parameters.";
+                                    }
+                                    else if (!TryGetStateByPlayer(proposal.SellerPlayer, out var sellerState))
+                                    {
+                                        reqNotice = "Seller player not found.";
+                                    }
+                                    else if (!CanUseTransferInfrastructure(sellerState, proposal.Resource))
+                                    {
+                                        reqNotice = "Transfer infrastructure required for seller.";
+                                    }
+                                    else
+                                    {
+                                        var normalizedBuyer = string.IsNullOrWhiteSpace(proposal.BuyerPlayer) ? string.Empty : NormalizePlayerName(proposal.BuyerPlayer);
                                         var canCreate = true;
-                                        var normalizedBuyer = string.IsNullOrWhiteSpace(proposal.BuyerPlayer) ? string.Empty : proposal.BuyerPlayer;
                                         if (!string.IsNullOrWhiteSpace(normalizedBuyer))
                                         {
-                                            canCreate = TryGetStateByPlayer(normalizedBuyer, out var buyerState) &&
-                                                        CanUseTransferInfrastructure(buyerState, proposal.Resource);
+                                            if (string.Equals(sellerState.Name, normalizedBuyer, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                canCreate = false;
+                                                reqNotice = "Seller and buyer must be different.";
+                                            }
+                                            else if (!TryGetStateByPlayer(normalizedBuyer, out var buyerState))
+                                            {
+                                                canCreate = false;
+                                                reqNotice = "Buyer player not found.";
+                                            }
+                                            else if (!CanUseTransferInfrastructure(buyerState, proposal.Resource))
+                                            {
+                                                canCreate = false;
+                                                reqNotice = "Transfer infrastructure required for buyer.";
+                                            }
+                                            else
+                                            {
+                                                normalizedBuyer = buyerState.Name;
+                                            }
                                         }
 
                                         if (canCreate)
                                         {
-                                            _pendingProposals.Add(new MultiplayerContractProposal
+                                            var maxExportable = GetSellerAvailable(proposal.Resource, sellerState);
+                                            if (maxExportable <= 0)
                                             {
-                                                Id = Guid.NewGuid().ToString("N"),
-                                                SellerPlayer = sellerState.Name,
-                                                BuyerPlayer = normalizedBuyer,
-                                                Resource = proposal.Resource,
-                                                UnitsPerTick = proposal.UnitsPerTick,
-                                                PricePerTick = proposal.PricePerTick,
-                                                CreatedUtc = DateTime.UtcNow
-                                            });
+                                                reqNotice = "Seller has no exportable surplus.";
+                                            }
+                                            else if (proposal.UnitsPerTick > maxExportable)
+                                            {
+                                                reqNotice = $"Quantity too high. Max exportable: {maxExportable}.";
+                                            }
+                                            else
+                                            {
+                                                _pendingProposals.Add(new MultiplayerContractProposal
+                                                {
+                                                    Id = Guid.NewGuid().ToString("N"),
+                                                    SellerPlayer = sellerState.Name,
+                                                    BuyerPlayer = normalizedBuyer,
+                                                    Resource = proposal.Resource,
+                                                    UnitsPerTick = proposal.UnitsPerTick,
+                                                    PricePerTick = proposal.PricePerTick,
+                                                    CreatedUtc = DateTime.UtcNow
+                                                });
+                                                reqNotice = "Offer created.";
+                                            }
                                         }
                                     }
+                                }
+                                if (hostSession != null && !string.IsNullOrWhiteSpace(reqNotice))
+                                {
+                                    hostSession.Outbound.Enqueue(SerializeNotice(reqNotice));
                                 }
                             }
                             else if (IsHost && TryParseContractDecision(line, out var decision))
                             {
                                 AddDebugLog($"RX CONTRACTDECISION id={decision.ProposalId} actor={decision.ActorCity} accept={decision.Accept}");
+                                string decisionNotice;
                                 lock (_sync)
                                 {
                                     if (!TryApplyProposalDecision(decision.ProposalId, decision.ActorCity, decision.Accept, out var decisionError))
                                     {
                                         ModDiagnostics.Warn($"Contract decision ignored: {decisionError}");
+                                        decisionNotice = $"Error: {decisionError}";
                                     }
+                                    else
+                                    {
+                                        decisionNotice = decision.Accept ? "Proposal accepted." : "Proposal updated.";
+                                    }
+                                }
+                                if (hostSession != null && !string.IsNullOrWhiteSpace(decisionNotice))
+                                {
+                                    hostSession.Outbound.Enqueue(SerializeNotice(decisionNotice));
                                 }
                             }
                             else if (IsHost && TryParseContractCancel(line, out var cancel))
                             {
                                 AddDebugLog($"RX CONTRACTCANCEL id={cancel.ContractId} actor={cancel.ActorPlayer}");
+                                string cancelNotice;
                                 lock (_sync)
                                 {
                                     if (!TryCancelContractInternal(cancel.ContractId, cancel.ActorPlayer, out var cancelError))
                                     {
                                         AddDebugLog($"Contract cancel ignored: {cancelError}");
+                                        cancelNotice = $"Error: {cancelError}";
                                     }
+                                    else
+                                    {
+                                        cancelNotice = "Contract cancelled.";
+                                    }
+                                }
+                                if (hostSession != null && !string.IsNullOrWhiteSpace(cancelNotice))
+                                {
+                                    hostSession.Outbound.Enqueue(SerializeNotice(cancelNotice));
                                 }
                             }
                             else
@@ -541,10 +657,11 @@ namespace MultiSkyLineII
 
                             if (IsHost)
                             {
+                                var minSettlementId = hostSession != null ? hostSession.MinSettlementId : 0L;
                                 await writer.WriteLineAsync(SerializeSnapshot()).ConfigureAwait(false);
                                 await writer.WriteLineAsync(SerializeContracts()).ConfigureAwait(false);
                                 await writer.WriteLineAsync(SerializeProposals()).ConfigureAwait(false);
-                                await writer.WriteLineAsync(SerializeSettlements()).ConfigureAwait(false);
+                                await writer.WriteLineAsync(SerializeSettlements(minSettlementId)).ConfigureAwait(false);
                                 AddDebugLog("TX LIST/CONTRACTS/PROPOSALS/SETTLES");
                             }
                             else
@@ -595,10 +712,18 @@ namespace MultiSkyLineII
                 {
                     if (IsHost)
                     {
-                        _hostClients.Remove(client);
+                        if (hostSession != null)
+                        {
+                            _hostSessions.Remove(hostSession);
+                        }
                         if (!string.IsNullOrWhiteSpace(remoteName))
                         {
-                            _remoteStates.Remove(remoteName);
+                            var stillConnected = _hostSessions.Any(s =>
+                                string.Equals(s.RemotePlayerName, remoteName, StringComparison.OrdinalIgnoreCase));
+                            if (!stillConnected)
+                            {
+                                _remoteStates.Remove(remoteName);
+                            }
                         }
                     }
                 }
@@ -650,6 +775,10 @@ namespace MultiSkyLineII
             var targetSewageCapacityDelta = 0;
             lock (_sync)
             {
+                if (IsHost)
+                {
+                    ApplyContractSettlementsIfDue(DateTime.UtcNow);
+                }
                 pendingDelta = _pendingLocalMoneyDelta;
                 _pendingLocalMoneyDelta = 0;
                 targetElectricityCapacityDelta = GetLocalTargetCapacityDelta(localPlayerName, MultiplayerContractResource.Electricity);
@@ -673,32 +802,10 @@ namespace MultiSkyLineII
                 }
             }
 
-            var hasUtilityTargets = targetElectricityCapacityDelta != 0 || targetWaterCapacityDelta != 0 || targetSewageCapacityDelta != 0;
-            if (hasUtilityTargets || MultiplayerResourceReader.HasUtilityOverrides())
-            {
-                if (!hasUtilityTargets)
-                {
-                    AddDebugLog("Utility target apply reconciliation to zero (clearing previous overrides).");
-                }
-                if (MultiplayerResourceReader.TrySetUtilityCapacityTarget(
-                        targetElectricityCapacityDelta,
-                        targetWaterCapacityDelta,
-                        targetSewageCapacityDelta,
-                        out var appliedElectricity,
-                        out var appliedWater,
-                        out var appliedSewage))
-                {
-                    AddDebugLog($"Utility target apply elec={targetElectricityCapacityDelta} water={targetWaterCapacityDelta} sewage={targetSewageCapacityDelta} -> delta elec={appliedElectricity} water={appliedWater} sewage={appliedSewage}");
-                    if (appliedElectricity != 0 || appliedWater != 0 || appliedSewage != 0)
-                    {
-                        AddDebugLog($"Applied real utility delta elec={appliedElectricity} water={appliedWater} sewage={appliedSewage}");
-                    }
-                }
-                else
-                {
-                    AddDebugLog($"Utility apply failed for target elec={targetElectricityCapacityDelta} water={targetWaterCapacityDelta} sewage={targetSewageCapacityDelta}");
-                }
-            }
+            MultiplayerUtilityTransferSystem.SetTargets(
+                targetElectricityCapacityDelta,
+                targetWaterCapacityDelta,
+                targetSewageCapacityDelta);
 
             var state = _localStateProvider();
             lock (_sync)
@@ -983,17 +1090,22 @@ namespace MultiSkyLineII
             return MultiplayerProtocolCodec.TryParseProposals(line, out proposals);
         }
 
-        private string SerializeSettlements()
+        private string SerializeSettlements(long minSettlementId)
         {
-            var settlements = _settlementHistory
-                .Select(s => new MultiplayerProtocolCodec.SettlementSyncEvent
-                {
-                    Id = s.Id,
-                    SellerPlayer = s.SellerPlayer,
-                    BuyerPlayer = s.BuyerPlayer,
-                    Payment = s.Payment
-                })
-                .ToList();
+            List<MultiplayerProtocolCodec.SettlementSyncEvent> settlements;
+            lock (_sync)
+            {
+                settlements = _settlementHistory
+                    .Where(s => s.Id > minSettlementId)
+                    .Select(s => new MultiplayerProtocolCodec.SettlementSyncEvent
+                    {
+                        Id = s.Id,
+                        SellerPlayer = s.SellerPlayer,
+                        BuyerPlayer = s.BuyerPlayer,
+                        Payment = s.Payment
+                    })
+                    .ToList();
+            }
             return MultiplayerProtocolCodec.SerializeSettlements(settlements, MaxSettlementSyncEntries);
         }
 
@@ -1171,6 +1283,7 @@ namespace MultiSkyLineII
                 NormalizePlayerName = NormalizePlayerName,
                 CanUseTransferInfrastructure = CanUseTransferInfrastructure,
                 GetSellerAvailable = GetSellerAvailable,
+                GetSellerSignedSurplus = MultiplayerContractRules.GetSellerSignedSurplus,
                 GetCommittedOutgoingUnits = GetCommittedOutgoingUnits,
                 AddDebugLog = AddDebugLog,
                 QueuePendingLocalMoneyDelta = QueuePendingLocalMoneyDelta,
@@ -1251,6 +1364,16 @@ namespace MultiSkyLineII
         private int GetLocalTargetCapacityDelta(string localPlayerName, MultiplayerContractResource resource)
         {
             return MultiplayerContractRules.GetLocalTargetCapacityDelta(_contracts, localPlayerName, resource, NormalizePlayerName);
+        }
+
+        private static string SerializeNotice(string message)
+        {
+            return MultiplayerProtocolCodec.SerializeNotice(message);
+        }
+
+        private static bool TryParseNotice(string line, out string message)
+        {
+            return MultiplayerProtocolCodec.TryParseNotice(line, out message);
         }
 
         private static string SerializePingRequest(long id)

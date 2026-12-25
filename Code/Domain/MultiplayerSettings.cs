@@ -57,7 +57,8 @@ namespace MultiSkyLineII
             return new[]
             {
                 new DropdownItem<string> { value = "en-US", displayName = "English" },
-                new DropdownItem<string> { value = "fr-FR", displayName = "Francais" }
+                new DropdownItem<string> { value = "fr-FR", displayName = "Francais" },
+                new DropdownItem<string> { value = "zh-HANT", displayName = "繁體中文" }
             };
         }
 

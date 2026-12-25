@@ -59,21 +59,21 @@ function safeParsePayload(payloadText) {
   }
 }
 
-function resourceLabel(resource) {
+function resourceLabel(resource, ui) {
   switch (resource) {
     case 0:
-      return "Electricity";
+      return tr(ui, "resource_electricity", "Electricity");
     case 1:
-      return "Water";
+      return tr(ui, "resource_water", "Water");
     case 2:
-      return "Sewage";
+      return tr(ui, "resource_sewage", "Sewage");
     default:
-      return "Unknown";
+      return tr(ui, "resource_unknown", "Unknown");
   }
 }
 
-function resourceName(resource) {
-  return resourceLabel(Number(resource));
+function resourceName(resource, ui) {
+  return resourceLabel(Number(resource), ui);
 }
 
 function formatNumber(value, fractionDigits = 0) {
@@ -233,6 +233,32 @@ const styles = {
     alignItems: "center",
     gap: "7rem"
   },
+  infoCard: {
+    background: "rgba(38, 92, 130, 0.34)",
+    border: "1rem solid rgba(102, 178, 224, 0.65)",
+    borderRadius: "10rem",
+    padding: "10rem 12rem",
+    marginBottom: "10rem",
+    color: "#e6f5ff"
+  },
+  statusPill: {
+    borderRadius: "999rem",
+    padding: "2rem 7rem",
+    fontSize: "10rem",
+    border: "1rem solid rgba(130,173,210,0.45)",
+    background: "rgba(44,72,100,0.65)",
+    color: "#dbe9f8"
+  },
+  statusPillOk: {
+    border: "1rem solid rgba(86, 204, 140, 0.7)",
+    background: "rgba(38, 112, 74, 0.55)",
+    color: "#d9ffea"
+  },
+  statusPillDim: {
+    border: "1rem solid rgba(150, 165, 180, 0.35)",
+    background: "rgba(30, 42, 54, 0.5)",
+    color: "#7f94a8"
+  },
   btnRow: { display: "flex", gap: "8rem", marginTop: "8rem", flexWrap: "wrap" },
   actionBtn: {
     border: "1rem solid rgba(133,178,217,0.7)",
@@ -266,7 +292,11 @@ function OverviewTab({ data, ui }) {
   const states = Array.isArray(data.states) ? data.states : [];
   const formatWaste = (v) => `${formatNumber(v || 0, 0)} t/mo`;
   const wasteProduction = (s) => Number(s.garbageProd || 0);
-  const wasteSurplus = () => "N/A";
+  const wasteSurplusValue = (s) => {
+    const cap = Number(s.garbageProcCap || 0);
+    const prod = Number(s.garbageProd || 0);
+    return cap > 0 ? formatWaste(cap - prod) : "N/A";
+  };
   const metricBadge = (label, value, extraStyle) =>
     React.createElement(
       "div",
@@ -274,15 +304,61 @@ function OverviewTab({ data, ui }) {
       React.createElement("span", { style: styles.statLabel }, `${label}`),
       React.createElement("span", { style: styles.statValue }, value)
     );
+  const statusBannerText = !data.networkEnabled
+    ? tr(ui, "status_disabled", "Network disabled (enable in Options -> MS2)")
+    : data.mode === "Host"
+      ? `${tr(ui, "status_host_listening", "Hosting")} (${data.destination || "?"}) · ${tr(ui, "peers_count", "Peers")}: ${Number(data.connectedPeers || 0)}`
+      : data.clientConnected
+        ? `${tr(ui, "status_client_connected", "Connected")} (${data.destination || "?"})`
+        : `${tr(ui, "status_client_connecting", "Connecting...")} (${data.destination || "?"})`;
+  const borderPill = (label, ok) =>
+    React.createElement(
+      "span",
+      { style: { ...styles.statusPill, ...(ok ? styles.statusPillOk : styles.statusPillDim) } },
+      label
+    );
   return React.createElement(
     React.Fragment,
     null,
+    React.createElement(
+      "div",
+      { style: { ...styles.card, padding: "7rem 10rem", borderColor: data.networkEnabled ? "rgba(102,178,224,0.55)" : "rgba(235,154,45,0.65)" } },
+      React.createElement("div", { style: { ...styles.row, marginBottom: 0, alignItems: "center" } }, React.createElement("span", { style: { fontSize: "11rem" } }, statusBannerText), React.createElement("span", { style: styles.muted }, `v${data.version || "?"}`))
+    ),
     states.map((s, i) =>
       React.createElement(
         "div",
         { key: `st-${i}`, style: styles.card },
-        React.createElement("div", { style: styles.row }, React.createElement("strong", null, s.name || "Unknown"), React.createElement("span", { style: styles.muted }, `Ping ${s.pingMs != null ? s.pingMs : "n/a"} ms`)),
-        React.createElement("div", { style: styles.row }, React.createElement("span", null, `Population ${formatNumber(s.population || 0)}`), React.createElement("span", null, formatMoney(s.money || 0))),
+        React.createElement(
+          "div",
+          { style: { ...styles.row, alignItems: "center" } },
+          React.createElement("strong", null, s.name || "Unknown"),
+          React.createElement(
+            "div",
+            { style: { display: "flex", alignItems: "center", gap: "6rem" } },
+            s.simDate ? React.createElement("span", { style: styles.muted }, s.simDate) : null,
+            React.createElement(
+              "span",
+              { style: { ...styles.statusPill, ...(s.isPaused ? styles.statusPillDim : styles.statusPillOk) } },
+              s.isPaused ? tr(ui, "paused", "Paused") : `${Number(s.simSpeed || 1)}x`
+            ),
+            React.createElement("span", { style: styles.muted }, `${tr(ui, "ping", "Ping")} ${s.pingMs != null ? s.pingMs : "n/a"} ms`)
+          )
+        ),
+        React.createElement(
+          "div",
+          { style: { ...styles.row, alignItems: "center" } },
+          React.createElement("span", null, `${tr(ui, "population", "Population")} ${formatNumber(s.population || 0)}`),
+          React.createElement("span", null, formatMoney(s.money || 0))
+        ),
+        React.createElement(
+          "div",
+          { style: { display: "flex", alignItems: "center", gap: "6rem", marginBottom: "6rem" } },
+          React.createElement("span", { style: styles.muted }, `${tr(ui, "border_connections", "Borders")}:`),
+          borderPill(tr(ui, "resource_electricity", "Electricity"), !!s.borderElec),
+          borderPill(tr(ui, "resource_water", "Water"), !!s.borderWater),
+          borderPill(tr(ui, "resource_sewage", "Sewage"), !!s.borderSew)
+        ),
         React.createElement(
           "div",
           { style: styles.resourceList },
@@ -347,7 +423,7 @@ function OverviewTab({ data, ui }) {
               "div",
               { style: styles.resourceRight },
               metricBadge(tr(ui, "col_production", "Production"), formatWaste(wasteProduction(s))),
-              metricBadge(tr(ui, "col_surplus", "Surplus"), formatWaste(wasteSurplus(s)), { marginLeft: "12rem" })
+              metricBadge(tr(ui, "col_surplus", "Surplus"), wasteSurplusValue(s), { marginLeft: "12rem" })
             )
           )
         )
@@ -362,16 +438,41 @@ function ContractsTab({ data, ui }) {
   const states = Array.isArray(data.states) ? data.states : [];
   const localName = data.localName || "";
   const localState = React.useMemo(() => states.find((s) => s && s.name === localName) || null, [states, localName]);
+  const remotePlayers = React.useMemo(
+    () => states.filter((s) => s && s.name && s.name !== localName).map((s) => s.name),
+    [states, localName]
+  );
   const [resource, setResource] = React.useState(0);
+  const [targetBuyer, setTargetBuyer] = React.useState("");
   const [units, setUnits] = React.useState(0);
   const [price, setPrice] = React.useState(1000);
+  const appliedElec = Number(data.appliedElec || 0);
+  const appliedWater = Number(data.appliedWater || 0);
+  const appliedSewage = Number(data.appliedSewage || 0);
+  const exchangeHubCount = Number(data.exchangeHubCount || 0);
+
+  React.useEffect(() => {
+    if (targetBuyer && !remotePlayers.includes(targetBuyer)) {
+      setTargetBuyer("");
+    }
+  }, [remotePlayers, targetBuyer]);
+
+  const cycleTargetBuyer = React.useCallback(() => {
+    const options = [""].concat(remotePlayers);
+    const idx = options.indexOf(targetBuyer);
+    setTargetBuyer(options[(idx + 1) % options.length]);
+  }, [remotePlayers, targetBuyer]);
+
   const committedOutgoing = React.useMemo(() => {
     return contracts
       .filter((c) => c && c.seller === localName && Number(c.resource) === Number(resource))
       .reduce((acc, c) => acc + Math.max(0, Number(c.unitsPerTick || 0)), 0);
   }, [contracts, localName, resource]);
+  const localAppliedForResource = resource === 0 ? appliedElec : resource === 1 ? appliedWater : appliedSewage;
+  const alreadyAppliedOutgoing = Math.max(0, -localAppliedForResource);
+  const unappliedOutgoing = Math.max(0, committedOutgoing - alreadyAppliedOutgoing);
   const maxAvailableRaw = getResourceMaxAvailable(localState, resource);
-  const maxOffer = Math.max(0, maxAvailableRaw - committedOutgoing);
+  const maxOffer = Math.max(0, maxAvailableRaw - unappliedOutgoing);
   const unitStep = resource === 0 ? 100 : 10;
 
   React.useEffect(() => {
@@ -393,18 +494,35 @@ function ContractsTab({ data, ui }) {
     const safeUnits = Math.max(1, Math.min(maxOffer, Number(units) || 0));
     const safePrice = Math.max(1, Number(price) || 1);
     if (safeUnits <= 0) return;
-    const packed = `${localName}||${resource}|${safeUnits}|${safePrice}`;
+    const packed = `${localName}|${targetBuyer}|${resource}|${safeUnits}|${safePrice}`;
     safeTrigger("propose", packed);
-  }, [localName, resource, units, price, maxOffer]);
+  }, [localName, targetBuyer, resource, units, price, maxOffer]);
+
+  const signedRate = (res, delta) => {
+    const n = Number(delta || 0);
+    return `${n > 0 ? "+" : ""}${rate(res, n)}`;
+  };
 
   return React.createElement(
     React.Fragment,
     null,
     React.createElement(
       "div",
-      { style: styles.warningCard },
-      React.createElement("strong", null, tr(ui, "warning_title", "Warning")),
-      React.createElement("div", { style: { marginTop: "4rem", fontSize: "11rem", lineHeight: 1.35 } }, tr(ui, "contracts_warning", "Warning: contracts are currently under development and are not functional yet. This is difficult to implement because the game was not designed for this feature."))
+      { style: styles.infoCard },
+      React.createElement(
+        "div",
+        { style: styles.row },
+        React.createElement("strong", null, tr(ui, "transfer_status_title", "Active ECS Transfers")),
+        React.createElement("span", { style: styles.muted }, `${tr(ui, "exchange_hubs", "Exchange Hubs")}: ${exchangeHubCount}`)
+      ),
+      React.createElement("div", { style: { fontSize: "11rem", color: "#cfe9fb", marginBottom: "6rem" } }, tr(ui, "contracts_info", "Contracts adjust power plants / exchange hubs, water pumps, and sewage outlets every simulation tick.")),
+      React.createElement(
+        "div",
+        { style: { display: "flex", gap: "8rem", flexWrap: "wrap", fontSize: "10rem" } },
+        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_electricity", "Electricity")}: ${signedRate(0, appliedElec)}`),
+        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_water", "Water")}: ${signedRate(1, appliedWater)}`),
+        React.createElement("span", { style: styles.statusPill }, `${tr(ui, "resource_sewage", "Sewage")}: ${signedRate(2, appliedSewage)}`)
+      )
     ),
     React.createElement(
       "div",
@@ -412,12 +530,16 @@ function ContractsTab({ data, ui }) {
       React.createElement("div", { style: styles.row }, React.createElement("strong", null, `${tr(ui, "active_contracts", "Active contracts")} (${contracts.length})`)),
       contracts.length === 0
         ? React.createElement("div", { style: styles.muted }, tr(ui, "none_active_contracts", "No active contracts."))
-        : contracts.map((c) =>
-            React.createElement(
+        : contracts.map((c) => {
+            const eff = Number(c.effectiveUnitsPerTick || 0);
+            const deliveryText = eff > 0
+              ? `${tr(ui, "delivering", "Delivering")}: ${rate(c.resource, eff)}`
+              : tr(ui, "waiting_settlement", "Waiting for settlement");
+            return React.createElement(
               "div",
               { key: `c-${c.id}`, style: { ...styles.card, marginBottom: "8rem" } },
               React.createElement("div", { style: styles.row }, React.createElement("span", null, `${c.seller} -> ${c.buyer}`), React.createElement("span", { style: styles.muted }, `${formatMoney(c.pricePerTick)}/tick`)),
-              React.createElement("div", { style: styles.muted }, `${resourceName(c.resource)} ${rate(c.resource, c.unitsPerTick)}`),
+              React.createElement("div", { style: styles.row }, React.createElement("span", { style: styles.muted }, `${resourceName(c.resource, ui)} ${rate(c.resource, c.unitsPerTick)}`), React.createElement("span", { style: { ...styles.muted, color: eff > 0 ? "#8ef0b8" : "#ffe3a8" } }, deliveryText)),
               React.createElement(
                 "div",
                 { style: styles.btnRow },
@@ -430,8 +552,8 @@ function ContractsTab({ data, ui }) {
                   }
                 }, tr(ui, "cancel", "Cancel"))
               )
-            )
-          )
+            );
+          })
     ),
     React.createElement(
       "div",
@@ -439,46 +561,70 @@ function ContractsTab({ data, ui }) {
       React.createElement("div", { style: styles.row }, React.createElement("strong", null, `${tr(ui, "pending_proposals", "Pending proposals")} (${proposals.length})`)),
       proposals.length === 0
         ? React.createElement("div", { style: styles.muted }, tr(ui, "none_pending_proposals", "No pending proposals."))
-        : proposals.map((p) =>
-            React.createElement(
+        : proposals.map((p) => {
+            const isSeller = p.seller === localName;
+            const isPublic = !p.buyer;
+            const isRecipient = !isSeller && (isPublic || p.buyer === localName);
+            return React.createElement(
               "div",
               { key: `p-${p.id}`, style: { ...styles.card, marginBottom: "8rem" } },
-              React.createElement("div", { style: styles.row }, React.createElement("span", null, `${p.seller} -> ${p.buyer || "PUBLIC"}`), React.createElement("span", { style: styles.muted }, `${formatNumber(Math.max(0, 120 - Number(p.ageSeconds || 0)))}s`)),
-              React.createElement("div", { style: styles.muted }, `${resourceName(p.resource)} ${rate(p.resource, p.unitsPerTick)} | ${formatMoney(p.pricePerTick)}/tick`),
+              React.createElement("div", { style: styles.row }, React.createElement("span", null, `${p.seller} -> ${p.buyer || tr(ui, "target_public", "PUBLIC (Any player)")}`), React.createElement("span", { style: styles.muted }, `${formatNumber(Math.max(0, 120 - Number(p.ageSeconds || 0)))}s`)),
+              React.createElement("div", { style: styles.muted }, `${resourceName(p.resource, ui)} ${rate(p.resource, p.unitsPerTick)} | ${formatMoney(p.pricePerTick)}/tick`),
               React.createElement(
                 "div",
                 { style: styles.btnRow },
-                React.createElement("button", {
-                  type: "button",
-                  style: styles.actionBtn,
-                  onClick: () => {
-                    if (p.id == null) return;
-                    safeTrigger("respond", packRespond(p.id, true));
-                  }
-                }, tr(ui, "accept", "Accept")),
-                React.createElement("button", {
-                  type: "button",
-                  style: styles.actionBtn,
-                  onClick: () => {
-                    if (p.id == null) return;
-                    safeTrigger("respond", packRespond(p.id, false));
-                  }
-                }, tr(ui, "reject", "Reject"))
+                isSeller
+                  ? React.createElement("button", {
+                      type: "button",
+                      style: styles.actionBtn,
+                      onClick: () => {
+                        if (p.id == null) return;
+                        safeTrigger("respond", packRespond(p.id, false));
+                      }
+                    }, tr(ui, "withdraw", "Withdraw"))
+                  : isRecipient
+                    ? React.createElement(
+                        React.Fragment,
+                        null,
+                        React.createElement("button", {
+                          type: "button",
+                          style: styles.actionBtn,
+                          onClick: () => {
+                            if (p.id == null) return;
+                            safeTrigger("respond", packRespond(p.id, true));
+                          }
+                        }, tr(ui, "accept", "Accept")),
+                        React.createElement("button", {
+                          type: "button",
+                          style: styles.actionBtn,
+                          onClick: () => {
+                            if (p.id == null) return;
+                            safeTrigger("respond", packRespond(p.id, false));
+                          }
+                        }, tr(ui, "reject", "Reject"))
+                      )
+                    : null
               )
-            )
-          )
+            );
+          })
     ),
     React.createElement(
       "div",
       { style: styles.card },
-      React.createElement("div", { style: styles.row }, React.createElement("strong", null, tr(ui, "public_offer_title", "Propose a public service offer"))),
-      React.createElement("div", { style: styles.muted }, tr(ui, "public_offer_desc", "Any interested player can accept.")),
-      React.createElement("div", { style: styles.muted }, `Ressource: ${resourceName(resource)} | Max vendable: ${rate(resource, maxOffer)}`),
-      React.createElement("div", { style: styles.muted }, `Quantite: ${rate(resource, units)} | Prix: ${formatMoney(price)}/tick`),
+      React.createElement("div", { style: styles.row }, React.createElement("strong", null, tr(ui, "public_offer_title", "Create service offer"))),
+      React.createElement("div", { style: styles.muted }, tr(ui, "public_offer_desc", "Send to all players (public) or a specific player.")),
+      React.createElement("div", { style: styles.muted }, `${tr(ui, "target_buyer", "Target")}: ${targetBuyer || tr(ui, "target_public", "PUBLIC (Any player)")}`),
+      React.createElement("div", { style: styles.muted }, `${tr(ui, "resource_label", "Resource")}: ${resourceName(resource, ui)} | ${tr(ui, "max_sellable", "Max sellable")}: ${rate(resource, maxOffer)}`),
+      React.createElement("div", { style: styles.muted }, `${tr(ui, "quantity_label", "Quantity")}: ${rate(resource, units)} | ${tr(ui, "price_label", "Price")}: ${formatMoney(price)}/tick`),
       React.createElement(
         "div",
         { style: { ...styles.btnRow, flexDirection: "column", alignItems: "stretch" } },
-        React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => setResource((resource + 1) % 3) }, tr(ui, "change_resource", "Change resource")),
+        React.createElement(
+          "div",
+          { style: { display: "flex", gap: "8rem" } },
+          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => setResource((resource + 1) % 3) }, tr(ui, "change_resource", "Change resource")),
+          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: cycleTargetBuyer, disabled: remotePlayers.length === 0 }, tr(ui, "change_target", "Change target"))
+        ),
         React.createElement("input", {
           type: "range",
           min: 0,
@@ -506,21 +652,23 @@ function ContractsTab({ data, ui }) {
   );
 }
 
-function humanizeDebugLine(line) {
+function humanizeDebugLine(line, locale) {
   if (!line) return "";
   let out = String(line);
-  out = out.replace(/\bTX\b/g, "Sortant");
-  out = out.replace(/\bRX\b/g, "Entrant");
-  out = out.replace(/\bSTATE\b/g, "Etat");
-  out = out.replace(/\bCONTRACTREQ\b/g, "DemandeContrat");
-  out = out.replace(/\bCONTRACTDECISION\b/g, "DecisionContrat");
-  out = out.replace(/\bCONTRACTCANCEL\b/g, "AnnulationContrat");
-  out = out.replace(/\bCONTRACTS\b/g, "Contrats");
-  out = out.replace(/\bPROPOSALS\b/g, "Propositions");
-  out = out.replace(/\bSETTLES\b/g, "Reglements");
-  out = out.replace(/\bPINGREQ\b/g, "PingReq");
-  out = out.replace(/\bPINGRSP\b/g, "PingRsp");
-  out = out.replace("LIST/CONTRACTS/PROPOSALS/SETTLES", "Snapshot complet");
+  if (locale === "fr-FR") {
+    out = out.replace(/\bTX\b/g, "Sortant");
+    out = out.replace(/\bRX\b/g, "Entrant");
+    out = out.replace(/\bSTATE\b/g, "Etat");
+    out = out.replace(/\bCONTRACTREQ\b/g, "DemandeContrat");
+    out = out.replace(/\bCONTRACTDECISION\b/g, "DecisionContrat");
+    out = out.replace(/\bCONTRACTCANCEL\b/g, "AnnulationContrat");
+    out = out.replace(/\bCONTRACTS\b/g, "Contrats");
+    out = out.replace(/\bPROPOSALS\b/g, "Propositions");
+    out = out.replace(/\bSETTLES\b/g, "Reglements");
+    out = out.replace(/\bPINGREQ\b/g, "PingReq");
+    out = out.replace(/\bPINGRSP\b/g, "PingRsp");
+    out = out.replace("LIST/CONTRACTS/PROPOSALS/SETTLES", "Snapshot complet");
+  }
   return out;
 }
 
@@ -539,8 +687,8 @@ function DebugTab({ data, ui }) {
       React.createElement("div", { style: styles.row }, React.createElement("strong", null, tr(ui, "session", "Session")), React.createElement("span", { style: styles.muted }, `v${data.version || "?"}`)),
       React.createElement("div", { style: styles.row }, React.createElement("span", null, `Mode: ${data.mode || "?"}`), React.createElement("span", { style: styles.muted }, data.destination || "?")),
       React.createElement("div", { style: { ...styles.muted, marginBottom: "8rem" } }, `${tr(ui, "local", "Local")}: ${data.localName || "Unknown"}`),
-      React.createElement("div", { style: styles.row }, React.createElement("strong", null, "Debug"), React.createElement("span", { style: styles.muted }, `${logs.length} lignes`)),
-      React.createElement("div", { style: styles.muted }, `contractsEnabled=${contractsFlag}`),
+      React.createElement("div", { style: styles.row }, React.createElement("strong", null, tr(ui, "tab_debug", "Debug")), React.createElement("span", { style: styles.muted }, `${logs.length} ${tr(ui, "log_lines", "lines")}`)),
+      React.createElement("div", { style: styles.muted }, `contractsEnabled=${contractsFlag} | hubs=${Number(data.exchangeHubCount || 0)} | peers=${Number(data.connectedPeers || 0)}`),
       message ? React.createElement("div", { style: { ...styles.muted, marginBottom: "8rem", color: "#ffe3a8" } }, message) : null,
       React.createElement(
         "div",
@@ -554,7 +702,7 @@ function DebugTab({ data, ui }) {
       { style: styles.card },
       logs.length === 0
         ? React.createElement("div", { style: styles.muted }, tr(ui, "no_network_logs", "No network logs."))
-        : logs.map((line, i) => React.createElement("div", { key: `l-${i}`, style: { ...styles.muted, marginBottom: "4rem", color: "#cfe3f8" } }, humanizeDebugLine(line)))
+        : logs.map((line, i) => React.createElement("div", { key: `l-${i}`, style: { ...styles.muted, marginBottom: "4rem", color: "#cfe3f8" } }, humanizeDebugLine(line, data.uiLocale)))
     )
   );
 }
@@ -656,4 +804,5 @@ const register = (moduleRegistry) => {
   moduleRegistry.append("Game", MultiplayerPanel);
 };
 
+export const hasCSS = false;
 export default register;

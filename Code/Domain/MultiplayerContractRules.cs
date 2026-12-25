@@ -33,6 +33,13 @@ namespace MultiSkyLineII
             }
 
             var proposal = pendingProposals[index];
+            if (!accept && string.Equals(proposal.SellerPlayer, actorCity, StringComparison.OrdinalIgnoreCase))
+            {
+                pendingProposals.RemoveAt(index);
+                addDebugLog?.Invoke($"Proposal {proposalId} withdrawn by seller {actorCity}");
+                return true;
+            }
+
             var isPublicOffer = string.IsNullOrWhiteSpace(proposal.BuyerPlayer);
             if (isPublicOffer)
             {
@@ -116,14 +123,19 @@ namespace MultiSkyLineII
 
         public static int GetSellerAvailable(MultiplayerContractResource resource, MultiplayerResourceState state)
         {
+            return Math.Max(0, GetSellerSignedSurplus(resource, state));
+        }
+
+        public static int GetSellerSignedSurplus(MultiplayerContractResource resource, MultiplayerResourceState state)
+        {
             switch (resource)
             {
                 case MultiplayerContractResource.Electricity:
-                    return Math.Max(0, state.ElectricityProduction - state.ElectricityConsumption);
+                    return state.ElectricityProduction - state.ElectricityConsumption;
                 case MultiplayerContractResource.FreshWater:
-                    return Math.Max(0, state.FreshWaterCapacity - state.FreshWaterConsumption);
+                    return state.FreshWaterCapacity - state.FreshWaterConsumption;
                 case MultiplayerContractResource.Sewage:
-                    return Math.Max(0, state.SewageCapacity - state.SewageConsumption);
+                    return state.SewageCapacity - state.SewageConsumption;
                 default:
                     return 0;
             }

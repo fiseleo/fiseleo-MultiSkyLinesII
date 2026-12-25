@@ -11,6 +11,7 @@ namespace MultiSkyLineII
     public sealed partial class BuildingPlacementDiagnosticsSystem : GameSystemBase
     {
         private PrefabSystem _prefabSystem;
+        private EntityQuery _buildingQuery;
         private bool _initialized;
         private readonly HashSet<long> _seenBuildings = new HashSet<long>();
 
@@ -18,18 +19,17 @@ namespace MultiSkyLineII
         {
             base.OnCreate();
             _prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            _buildingQuery = GetEntityQuery(
+                ComponentType.ReadOnly<Building>(),
+                ComponentType.ReadOnly<PrefabRef>());
         }
 
         protected override void OnUpdate()
         {
-            var query = EntityManager.CreateEntityQuery(
-                ComponentType.ReadOnly<Building>(),
-                ComponentType.ReadOnly<PrefabRef>());
-
-            if (query.IsEmptyIgnoreFilter)
+            if (_buildingQuery.IsEmptyIgnoreFilter)
                 return;
 
-            using (var entities = query.ToEntityArray(Allocator.Temp))
+            using (var entities = _buildingQuery.ToEntityArray(Allocator.Temp))
             {
                 if (!_initialized)
                 {

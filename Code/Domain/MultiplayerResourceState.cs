@@ -1,6 +1,8 @@
 using System;
+using Game;
 using Game.Buildings;
 using Game.City;
+using Game.SceneFlow;
 using Game.Simulation;
 using Unity.Entities;
 using UnityEngine;
@@ -45,42 +47,34 @@ namespace MultiSkyLineII
 
         public static bool HasUtilityOverrides()
         {
-            lock (UtilitySync)
-            {
-                return AppliedElecByEntity.Count > 0 ||
-                       AppliedWaterByEntity.Count > 0 ||
-                       AppliedSewageByEntity.Count > 0 ||
-                       AppliedElecEdgeByEntity.Count > 0 ||
-                       AppliedWaterEdgeByEntity.Count > 0 ||
-                       AppliedSewageEdgeByEntity.Count > 0 ||
-                       AppliedElecHubProducerByEntity.Count > 0 ||
-                       AppliedElecHubConsumerByEntity.Count > 0 ||
-                       AppliedElecHubProducerEdgeByEntity.Count > 0 ||
-                       AppliedElecHubConsumerEdgeByEntity.Count > 0;
-            }
+            return MultiplayerUtilityTransferSystem.HasActiveOverrides;
         }
 
         public static bool HasActiveCity()
         {
             try
             {
+                if (GameManager.instance == null || GameManager.instance.gameMode != GameMode.Game)
+                    return false;
+
                 var world = World.DefaultGameObjectInjectionWorld;
                 if (world == null)
                     return false;
 
                 var entityManager = world.EntityManager;
-                var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<PlayerMoney>());
-                if (!moneyQuery.IsEmptyIgnoreFilter)
-                    return true;
+                using (var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<PlayerMoney>()))
+                {
+                    if (!moneyQuery.IsEmptyIgnoreFilter)
+                        return true;
+                }
 
-                var populationQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<Population>());
-                if (!populationQuery.IsEmptyIgnoreFilter)
-                    return true;
+                using (var populationQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<Population>()))
+                {
+                    if (!populationQuery.IsEmptyIgnoreFilter)
+                        return true;
+                }
 
-                if (world.GetExistingSystemManaged<ElectricityStatisticsSystem>() != null)
-                    return true;
-
-                return world.GetExistingSystemManaged<WaterStatisticsSystem>() != null;
+                return false;
             }
             catch
             {
@@ -92,14 +86,15 @@ namespace MultiSkyLineII
         {
             try
             {
-                var timeScale = Time.timeScale;
-                state.IsPaused = timeScale <= 0.001f;
-                state.SimulationSpeed = EstimateSimulationSpeed(timeScale, state.IsPaused);
-                state.SimulationDateText = TryResolveSimulationDateText(out var simulationDate) ? simulationDate : string.Empty;
-
                 var world = World.DefaultGameObjectInjectionWorld;
                 if (world == null)
                     return false;
+
+                var simSystem = world.GetExistingSystemManaged<SimulationSystem>();
+                var simSpeed = simSystem != null ? simSystem.selectedSpeed : Time.timeScale;
+                state.IsPaused = simSpeed <= 0.001f;
+                state.SimulationSpeed = EstimateSimulationSpeed(simSpeed, state.IsPaused);
+                state.SimulationDateText = TryResolveSimulationDateText(out var simulationDate) ? simulationDate : string.Empty;
 
                 var entityManager = world.EntityManager;
                 var hasData = false;
@@ -110,18 +105,22 @@ namespace MultiSkyLineII
                 state.GarbageProcessingCapacity = HasCachedGarbageValues ? CachedGarbageProcessingCapacityValue : 0;
                 state.GarbageProcessed = HasCachedGarbageValues ? CachedGarbageProcessedValue : 0;
 
-                var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<PlayerMoney>());
-                if (!moneyQuery.IsEmptyIgnoreFilter)
+                using (var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<PlayerMoney>()))
                 {
-                    state.Money = moneyQuery.GetSingleton<PlayerMoney>().money;
-                    hasData = true;
+                    if (!moneyQuery.IsEmptyIgnoreFilter)
+                    {
+                        state.Money = moneyQuery.GetSingleton<PlayerMoney>().money;
+                        hasData = true;
+                    }
                 }
 
-                var populationQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<Population>());
-                if (!populationQuery.IsEmptyIgnoreFilter)
+                using (var populationQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<Population>()))
                 {
-                    state.Population = populationQuery.GetSingleton<Population>().m_Population;
-                    hasData = true;
+                    if (!populationQuery.IsEmptyIgnoreFilter)
+                    {
+                        state.Population = populationQuery.GetSingleton<Population>().m_Population;
+                        hasData = true;
+                    }
                 }
 
                 var electricitySystem = world.GetExistingSystemManaged<ElectricityStatisticsSystem>();
@@ -208,18 +207,20 @@ namespace MultiSkyLineII
                     return false;
 
                 var entityManager = world.EntityManager;
-                var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadWrite<PlayerMoney>());
-                if (moneyQuery.IsEmptyIgnoreFilter)
-                    return false;
+                using (var moneyQuery = entityManager.CreateEntityQuery(ComponentType.ReadWrite<PlayerMoney>()))
+                {
+                    if (moneyQuery.IsEmptyIgnoreFilter)
+                        return false;
 
-                var entity = moneyQuery.GetSingletonEntity();
-                var money = entityManager.GetComponentData<PlayerMoney>(entity);
-                var before = money.money;
-                money.Add(delta);
-                entityManager.SetComponentData(entity, money);
-                var after = money.money;
-                appliedDelta = after - before;
-                return true;
+                    var entity = moneyQuery.GetSingletonEntity();
+                    var money = entityManager.GetComponentData<PlayerMoney>(entity);
+                    var before = money.money;
+                    money.Add(delta);
+                    entityManager.SetComponentData(entity, money);
+                    var after = money.money;
+                    appliedDelta = after - before;
+                    return true;
+                }
             }
             catch
             {
@@ -260,99 +261,47 @@ namespace MultiSkyLineII
 
         public static bool TrySetUtilityCapacityTarget(int electricityTarget, int waterTarget, int sewageTarget, out int appliedElectricity, out int appliedWater, out int appliedSewage)
         {
-            appliedElectricity = 0;
-            appliedWater = 0;
-            appliedSewage = 0;
-
-            try
-            {
-                var world = World.DefaultGameObjectInjectionWorld;
-                if (world == null)
-                    return false;
-
-                var entityManager = world.EntityManager;
-                lock (UtilitySync)
-                {
-                    var electricityHubCount = CollectElectricityHubEntities(entityManager).Count;
-                    var elecImportTarget = Math.Max(0, electricityTarget);
-                    var elecExportTarget = Math.Max(0, -electricityTarget);
-                    // Apply contracts on dedicated in-city exchange hubs (transformer buildings connected to power grid).
-                    var elecProducerDelta = SetElectricityHubProducerTarget(entityManager, elecImportTarget);
-                    var elecConsumerDelta = SetElectricityHubConsumerTarget(entityManager, elecExportTarget);
-                    appliedElectricity = elecProducerDelta - elecConsumerDelta;
-                    var appliedProducerTarget = SumAppliedValues(AppliedElecHubProducerByEntity);
-                    var appliedConsumerTarget = SumAppliedValues(AppliedElecHubConsumerByEntity);
-                    var appliedProducerEdgeTarget = SumAppliedValues(AppliedElecHubProducerEdgeByEntity);
-                    var appliedConsumerEdgeTarget = SumAppliedValues(AppliedElecHubConsumerEdgeByEntity);
-                    var producerTargetReached = elecImportTarget == appliedProducerTarget || elecImportTarget == appliedProducerEdgeTarget;
-                    var consumerTargetReached = elecExportTarget == appliedConsumerTarget || elecExportTarget == appliedConsumerEdgeTarget;
-                    var targetAlreadyApplied = producerTargetReached && consumerTargetReached;
-                    if (electricityTarget != 0)
-                    {
-                        var nowDiag = DateTime.UtcNow;
-                        if ((nowDiag - LastElectricityDiagUtc).TotalSeconds >= 5)
-                        {
-                            LastElectricityDiagUtc = nowDiag;
-                            ModDiagnostics.Info(
-                                $"Electricity diag target={electricityTarget} hubs={electricityHubCount} appliedDelta={appliedElectricity} producer={appliedProducerTarget} producerEdge={appliedProducerEdgeTarget} consumer={appliedConsumerTarget} consumerEdge={appliedConsumerEdgeTarget}");
-                        }
-                    }
-                    if (electricityTarget != 0 && appliedElectricity == 0 && !targetAlreadyApplied)
-                    {
-                        var now = DateTime.UtcNow;
-                        if ((now - LastNoDeltaWarnUtc).TotalSeconds >= 5)
-                        {
-                            LastNoDeltaWarnUtc = now;
-                            ModDiagnostics.Warn($"Electricity target {electricityTarget} produced no applied delta on hubs. Detected hubs={electricityHubCount}. producer={appliedProducerTarget}, producerEdge={appliedProducerEdgeTarget}, consumer={appliedConsumerTarget}, consumerEdge={appliedConsumerEdgeTarget}");
-                        }
-                    }
-
-                    var waterProducerDelta = SetWaterPumpTarget(entityManager, Math.Min(0, waterTarget));
-                    var waterEdgeDelta = SetWaterOutsideEdgeTarget(entityManager, Math.Max(0, waterTarget), false);
-                    appliedWater = waterProducerDelta + waterEdgeDelta;
-
-                    var sewageProducerDelta = SetSewageOutletTarget(entityManager, Math.Min(0, sewageTarget));
-                    var sewageEdgeDelta = SetWaterOutsideEdgeTarget(entityManager, Math.Max(0, sewageTarget), true);
-                    appliedSewage = sewageProducerDelta + sewageEdgeDelta;
-                }
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
+            MultiplayerUtilityTransferSystem.SetTargets(electricityTarget, waterTarget, sewageTarget);
+            appliedElectricity = MultiplayerUtilityTransferSystem.AppliedElectricity;
+            appliedWater = MultiplayerUtilityTransferSystem.AppliedWater;
+            appliedSewage = MultiplayerUtilityTransferSystem.AppliedSewage;
+            return true;
         }
 
         private static int SetWaterPumpTarget(EntityManager entityManager, int target)
         {
-            var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<WaterPumpingStation>());
-            return ReconcileProducerCapacityTarget(
-                query.ToEntityArray(Unity.Collections.Allocator.Temp),
-                target,
-                AppliedWaterByEntity,
-                entity => entityManager.GetComponentData<WaterPumpingStation>(entity).m_Capacity,
-                (entity, value) =>
-                {
-                    var c = entityManager.GetComponentData<WaterPumpingStation>(entity);
-                    c.m_Capacity = value;
-                    entityManager.SetComponentData(entity, c);
-                });
+            using (var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<WaterPumpingStation>()))
+            {
+                return ReconcileProducerCapacityTarget(
+                    query.ToEntityArray(Unity.Collections.Allocator.Temp),
+                    target,
+                    AppliedWaterByEntity,
+                    entity => entityManager.GetComponentData<WaterPumpingStation>(entity).m_Capacity,
+                    (entity, value) =>
+                    {
+                        var c = entityManager.GetComponentData<WaterPumpingStation>(entity);
+                        c.m_Capacity = value;
+                        entityManager.SetComponentData(entity, c);
+                    });
+            }
         }
 
         private static int SetSewageOutletTarget(EntityManager entityManager, int target)
         {
-            var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<SewageOutlet>());
-            return ReconcileProducerCapacityTarget(
-                query.ToEntityArray(Unity.Collections.Allocator.Temp),
-                target,
-                AppliedSewageByEntity,
-                entity => entityManager.GetComponentData<SewageOutlet>(entity).m_Capacity,
-                (entity, value) =>
-                {
-                    var c = entityManager.GetComponentData<SewageOutlet>(entity);
-                    c.m_Capacity = value;
-                    entityManager.SetComponentData(entity, c);
-                });
+            using (var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<SewageOutlet>()))
+            {
+                return ReconcileProducerCapacityTarget(
+                    query.ToEntityArray(Unity.Collections.Allocator.Temp),
+                    target,
+                    AppliedSewageByEntity,
+                    entity => entityManager.GetComponentData<SewageOutlet>(entity).m_Capacity,
+                    (entity, value) =>
+                    {
+                        var c = entityManager.GetComponentData<SewageOutlet>(entity);
+                        c.m_Capacity = value;
+                        entityManager.SetComponentData(entity, c);
+                    });
+            }
         }
 
         private static int SetElectricityHubProducerTarget(EntityManager entityManager, int target)
@@ -725,35 +674,37 @@ namespace MultiSkyLineII
         private static System.Collections.Generic.List<Entity> CollectElectricityHubEntities(EntityManager entityManager)
         {
             var result = new System.Collections.Generic.List<Entity>();
-            var query = entityManager.CreateEntityQuery(
+            using (var query = entityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<Building>(),
-                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>());
-            if (query.IsEmptyIgnoreFilter)
-                return result;
-
-            var hubPrefab = ExchangeHubPrefabBootstrapSystem.ExchangeHubPrefabEntity;
-            var prefabSystem = World.DefaultGameObjectInjectionWorld?.GetExistingSystemManaged<Game.Prefabs.PrefabSystem>();
-
-            var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
+                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>()))
             {
-                for (var i = 0; i < entities.Length; i++)
+                if (query.IsEmptyIgnoreFilter)
+                    return result;
+
+                var hubPrefab = ExchangeHubPrefabBootstrapSystem.ExchangeHubPrefabEntity;
+                var prefabSystem = World.DefaultGameObjectInjectionWorld?.GetExistingSystemManaged<Game.Prefabs.PrefabSystem>();
+
+                var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
                 {
-                    var prefabRef = entityManager.GetComponentData<Game.Prefabs.PrefabRef>(entities[i]);
-                    var isHub = hubPrefab != Entity.Null && prefabRef.m_Prefab == hubPrefab;
-                    if (!isHub && prefabSystem != null && prefabSystem.TryGetPrefab(prefabRef.m_Prefab, out Game.Prefabs.PrefabBase prefab) && prefab != null)
+                    for (var i = 0; i < entities.Length; i++)
                     {
-                        isHub = string.Equals(prefab.name, "MS2 Exchange Hub", StringComparison.OrdinalIgnoreCase);
-                    }
-                    if (!isHub)
-                        continue;
+                        var prefabRef = entityManager.GetComponentData<Game.Prefabs.PrefabRef>(entities[i]);
+                        var isHub = hubPrefab != Entity.Null && prefabRef.m_Prefab == hubPrefab;
+                        if (!isHub && prefabSystem != null && prefabSystem.TryGetPrefab(prefabRef.m_Prefab, out Game.Prefabs.PrefabBase prefab) && prefab != null)
+                        {
+                            isHub = string.Equals(prefab.name, "MS2 Exchange Hub", StringComparison.OrdinalIgnoreCase);
+                        }
+                        if (!isHub)
+                            continue;
 
-                    result.Add(entities[i]);
+                        result.Add(entities[i]);
+                    }
                 }
-            }
-            finally
-            {
-                entities.Dispose();
+                finally
+                {
+                    entities.Dispose();
+                }
             }
 
             return result;
@@ -932,32 +883,33 @@ namespace MultiSkyLineII
         private static System.Collections.Generic.List<Entity> CollectWaterOutsideEdges(EntityManager entityManager)
         {
             var result = new System.Collections.Generic.List<Entity>();
-            var tradeNodes = entityManager.CreateEntityQuery(
+            using (var tradeNodes = entityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<TradeNode>(),
                 ComponentType.ReadOnly<WaterPipeNode>(),
-                ComponentType.ReadOnly<ConnectedFlowEdge>());
-
-            if (tradeNodes.IsEmptyIgnoreFilter)
-                return result;
-
-            var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
+                ComponentType.ReadOnly<ConnectedFlowEdge>()))
             {
-                for (var i = 0; i < nodes.Length; i++)
+                if (tradeNodes.IsEmptyIgnoreFilter)
+                    return result;
+
+                var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
                 {
-                    var connected = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                    for (var j = 0; j < connected.Length; j++)
+                    for (var i = 0; i < nodes.Length; i++)
                     {
-                        var edgeEntity = connected[j].m_Edge;
-                        if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
-                            continue;
-                        result.Add(edgeEntity);
+                        var connected = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                        for (var j = 0; j < connected.Length; j++)
+                        {
+                            var edgeEntity = connected[j].m_Edge;
+                            if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
+                                continue;
+                            result.Add(edgeEntity);
+                        }
                     }
                 }
-            }
-            finally
-            {
-                nodes.Dispose();
+                finally
+                {
+                    nodes.Dispose();
+                }
             }
 
             return result;
@@ -970,47 +922,53 @@ namespace MultiSkyLineII
 
         private static int ApplyElectricityProducerDelta(EntityManager entityManager, int delta)
         {
-            var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<ElectricityProducer>());
-            return ApplyProducerCapacityDelta(
-                query.ToEntityArray(Unity.Collections.Allocator.Temp),
-                delta,
-                entity => entityManager.GetComponentData<ElectricityProducer>(entity).m_Capacity,
-                (entity, value) =>
-                {
-                    var c = entityManager.GetComponentData<ElectricityProducer>(entity);
-                    c.m_Capacity = value;
-                    entityManager.SetComponentData(entity, c);
-                });
+            using (var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<ElectricityProducer>()))
+            {
+                return ApplyProducerCapacityDelta(
+                    query.ToEntityArray(Unity.Collections.Allocator.Temp),
+                    delta,
+                    entity => entityManager.GetComponentData<ElectricityProducer>(entity).m_Capacity,
+                    (entity, value) =>
+                    {
+                        var c = entityManager.GetComponentData<ElectricityProducer>(entity);
+                        c.m_Capacity = value;
+                        entityManager.SetComponentData(entity, c);
+                    });
+            }
         }
 
         private static int ApplyWaterPumpDelta(EntityManager entityManager, int delta)
         {
-            var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<WaterPumpingStation>());
-            return ApplyProducerCapacityDelta(
-                query.ToEntityArray(Unity.Collections.Allocator.Temp),
-                delta,
-                entity => entityManager.GetComponentData<WaterPumpingStation>(entity).m_Capacity,
-                (entity, value) =>
-                {
-                    var c = entityManager.GetComponentData<WaterPumpingStation>(entity);
-                    c.m_Capacity = value;
-                    entityManager.SetComponentData(entity, c);
-                });
+            using (var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<WaterPumpingStation>()))
+            {
+                return ApplyProducerCapacityDelta(
+                    query.ToEntityArray(Unity.Collections.Allocator.Temp),
+                    delta,
+                    entity => entityManager.GetComponentData<WaterPumpingStation>(entity).m_Capacity,
+                    (entity, value) =>
+                    {
+                        var c = entityManager.GetComponentData<WaterPumpingStation>(entity);
+                        c.m_Capacity = value;
+                        entityManager.SetComponentData(entity, c);
+                    });
+            }
         }
 
         private static int ApplySewageOutletDelta(EntityManager entityManager, int delta)
         {
-            var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<SewageOutlet>());
-            return ApplyProducerCapacityDelta(
-                query.ToEntityArray(Unity.Collections.Allocator.Temp),
-                delta,
-                entity => entityManager.GetComponentData<SewageOutlet>(entity).m_Capacity,
-                (entity, value) =>
-                {
-                    var c = entityManager.GetComponentData<SewageOutlet>(entity);
-                    c.m_Capacity = value;
-                    entityManager.SetComponentData(entity, c);
-                });
+            using (var query = entityManager.CreateEntityQuery(ComponentType.ReadWrite<SewageOutlet>()))
+            {
+                return ApplyProducerCapacityDelta(
+                    query.ToEntityArray(Unity.Collections.Allocator.Temp),
+                    delta,
+                    entity => entityManager.GetComponentData<SewageOutlet>(entity).m_Capacity,
+                    (entity, value) =>
+                    {
+                        var c = entityManager.GetComponentData<SewageOutlet>(entity);
+                        c.m_Capacity = value;
+                        entityManager.SetComponentData(entity, c);
+                    });
+            }
         }
 
         private static int ApplyProducerCapacityDelta(Unity.Collections.NativeArray<Entity> entities, int delta, Func<Entity, int> getCapacity, Action<Entity, int> setCapacity)
@@ -1055,17 +1013,157 @@ namespace MultiSkyLineII
             if (delta == 0)
                 return 0;
 
-            var tradeNodes = entityManager.CreateEntityQuery(
+            using (var tradeNodes = entityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<TradeNode>(),
                 ComponentType.ReadOnly<ElectricityFlowNode>(),
-                ComponentType.ReadOnly<ConnectedFlowEdge>());
-            if (tradeNodes.IsEmptyIgnoreFilter)
+                ComponentType.ReadOnly<ConnectedFlowEdge>()))
+            {
+                if (tradeNodes.IsEmptyIgnoreFilter)
+                    return 0;
+
+                var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
+                {
+                    if (delta > 0)
+                    {
+                        for (var i = 0; i < nodes.Length; i++)
+                        {
+                            var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                            for (var j = 0; j < edges.Length; j++)
+                            {
+                                var edgeEntity = edges[j].m_Edge;
+                                if (!entityManager.HasComponent<ElectricityFlowEdge>(edgeEntity))
+                                    continue;
+
+                                var edge = entityManager.GetComponentData<ElectricityFlowEdge>(edgeEntity);
+                                edge.m_Capacity = Math.Max(0, edge.m_Capacity + delta);
+                                entityManager.SetComponentData(edgeEntity, edge);
+                                return delta;
+                            }
+                        }
+                        return 0;
+                    }
+
+                    var remaining = -delta;
+                    var removed = 0;
+                    for (var i = 0; i < nodes.Length && remaining > 0; i++)
+                    {
+                        var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                        for (var j = 0; j < edges.Length && remaining > 0; j++)
+                        {
+                            var edgeEntity = edges[j].m_Edge;
+                            if (!entityManager.HasComponent<ElectricityFlowEdge>(edgeEntity))
+                                continue;
+
+                            var edge = entityManager.GetComponentData<ElectricityFlowEdge>(edgeEntity);
+                            var capacity = Math.Max(0, edge.m_Capacity);
+                            if (capacity <= 0)
+                                continue;
+
+                            var remove = Math.Min(capacity, remaining);
+                            edge.m_Capacity = capacity - remove;
+                            entityManager.SetComponentData(edgeEntity, edge);
+                            removed += remove;
+                            remaining -= remove;
+                        }
+                    }
+                    return -removed;
+                }
+                finally
+                {
+                    nodes.Dispose();
+                }
+            }
+        }
+
+        private static int ApplyWaterPipeOutsideEdgeDelta(EntityManager entityManager, int delta, bool sewage)
+        {
+            if (delta == 0)
                 return 0;
 
-            var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
+            using (var tradeNodes = entityManager.CreateEntityQuery(
+                ComponentType.ReadOnly<TradeNode>(),
+                ComponentType.ReadOnly<WaterPipeNode>(),
+                ComponentType.ReadOnly<ConnectedFlowEdge>()))
             {
-                if (delta > 0)
+                if (tradeNodes.IsEmptyIgnoreFilter)
+                    return 0;
+
+                var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
+                {
+                    if (delta > 0)
+                    {
+                        for (var i = 0; i < nodes.Length; i++)
+                        {
+                            var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                            for (var j = 0; j < edges.Length; j++)
+                            {
+                                var edgeEntity = edges[j].m_Edge;
+                                if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
+                                    continue;
+
+                                var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
+                                if (sewage)
+                                    edge.m_SewageCapacity = Math.Max(0, edge.m_SewageCapacity + delta);
+                                else
+                                    edge.m_FreshCapacity = Math.Max(0, edge.m_FreshCapacity + delta);
+
+                                entityManager.SetComponentData(edgeEntity, edge);
+                                return delta;
+                            }
+                        }
+                        return 0;
+                    }
+
+                    var remaining = -delta;
+                    var removed = 0;
+                    for (var i = 0; i < nodes.Length && remaining > 0; i++)
+                    {
+                        var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                        for (var j = 0; j < edges.Length && remaining > 0; j++)
+                        {
+                            var edgeEntity = edges[j].m_Edge;
+                            if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
+                                continue;
+
+                            var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
+                            var capacity = sewage ? Math.Max(0, edge.m_SewageCapacity) : Math.Max(0, edge.m_FreshCapacity);
+                            if (capacity <= 0)
+                                continue;
+
+                            var remove = Math.Min(capacity, remaining);
+                            if (sewage)
+                                edge.m_SewageCapacity = capacity - remove;
+                            else
+                                edge.m_FreshCapacity = capacity - remove;
+
+                            entityManager.SetComponentData(edgeEntity, edge);
+                            removed += remove;
+                            remaining -= remove;
+                        }
+                    }
+                    return -removed;
+                }
+                finally
+                {
+                    nodes.Dispose();
+                }
+            }
+        }
+
+        private static bool HasConnectedElectricityOutside(EntityManager entityManager)
+        {
+            using (var tradeNodes = entityManager.CreateEntityQuery(
+                ComponentType.ReadOnly<TradeNode>(),
+                ComponentType.ReadOnly<ElectricityFlowNode>(),
+                ComponentType.ReadOnly<ConnectedFlowEdge>()))
+            {
+                if (tradeNodes.IsEmptyIgnoreFilter)
+                    return false;
+
+                var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
                 {
                     for (var i = 0; i < nodes.Length; i++)
                     {
@@ -1077,150 +1175,16 @@ namespace MultiSkyLineII
                                 continue;
 
                             var edge = entityManager.GetComponentData<ElectricityFlowEdge>(edgeEntity);
-                            edge.m_Capacity = Math.Max(0, edge.m_Capacity + delta);
-                            entityManager.SetComponentData(edgeEntity, edge);
-                            return delta;
+                            if ((edge.m_Flags & ElectricityFlowEdgeFlags.Disconnected) == 0)
+                                return true;
                         }
                     }
-                    return 0;
+                    return false;
                 }
-
-                var remaining = -delta;
-                var removed = 0;
-                for (var i = 0; i < nodes.Length && remaining > 0; i++)
+                finally
                 {
-                    var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                    for (var j = 0; j < edges.Length && remaining > 0; j++)
-                    {
-                        var edgeEntity = edges[j].m_Edge;
-                        if (!entityManager.HasComponent<ElectricityFlowEdge>(edgeEntity))
-                            continue;
-
-                        var edge = entityManager.GetComponentData<ElectricityFlowEdge>(edgeEntity);
-                        var capacity = Math.Max(0, edge.m_Capacity);
-                        if (capacity <= 0)
-                            continue;
-
-                        var remove = Math.Min(capacity, remaining);
-                        edge.m_Capacity = capacity - remove;
-                        entityManager.SetComponentData(edgeEntity, edge);
-                        removed += remove;
-                        remaining -= remove;
-                    }
+                    nodes.Dispose();
                 }
-                return -removed;
-            }
-            finally
-            {
-                nodes.Dispose();
-            }
-        }
-
-        private static int ApplyWaterPipeOutsideEdgeDelta(EntityManager entityManager, int delta, bool sewage)
-        {
-            if (delta == 0)
-                return 0;
-
-            var tradeNodes = entityManager.CreateEntityQuery(
-                ComponentType.ReadOnly<TradeNode>(),
-                ComponentType.ReadOnly<WaterPipeNode>(),
-                ComponentType.ReadOnly<ConnectedFlowEdge>());
-            if (tradeNodes.IsEmptyIgnoreFilter)
-                return 0;
-
-            var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
-            {
-                if (delta > 0)
-                {
-                    for (var i = 0; i < nodes.Length; i++)
-                    {
-                        var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                        for (var j = 0; j < edges.Length; j++)
-                        {
-                            var edgeEntity = edges[j].m_Edge;
-                            if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
-                                continue;
-
-                            var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
-                            if (sewage)
-                                edge.m_SewageCapacity = Math.Max(0, edge.m_SewageCapacity + delta);
-                            else
-                                edge.m_FreshCapacity = Math.Max(0, edge.m_FreshCapacity + delta);
-
-                            entityManager.SetComponentData(edgeEntity, edge);
-                            return delta;
-                        }
-                    }
-                    return 0;
-                }
-
-                var remaining = -delta;
-                var removed = 0;
-                for (var i = 0; i < nodes.Length && remaining > 0; i++)
-                {
-                    var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                    for (var j = 0; j < edges.Length && remaining > 0; j++)
-                    {
-                        var edgeEntity = edges[j].m_Edge;
-                        if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
-                            continue;
-
-                        var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
-                        var capacity = sewage ? Math.Max(0, edge.m_SewageCapacity) : Math.Max(0, edge.m_FreshCapacity);
-                        if (capacity <= 0)
-                            continue;
-
-                        var remove = Math.Min(capacity, remaining);
-                        if (sewage)
-                            edge.m_SewageCapacity = capacity - remove;
-                        else
-                            edge.m_FreshCapacity = capacity - remove;
-
-                        entityManager.SetComponentData(edgeEntity, edge);
-                        removed += remove;
-                        remaining -= remove;
-                    }
-                }
-                return -removed;
-            }
-            finally
-            {
-                nodes.Dispose();
-            }
-        }
-
-        private static bool HasConnectedElectricityOutside(EntityManager entityManager)
-        {
-            var tradeNodes = entityManager.CreateEntityQuery(
-                ComponentType.ReadOnly<TradeNode>(),
-                ComponentType.ReadOnly<ElectricityFlowNode>(),
-                ComponentType.ReadOnly<ConnectedFlowEdge>());
-            if (tradeNodes.IsEmptyIgnoreFilter)
-                return false;
-
-            var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
-            {
-                for (var i = 0; i < nodes.Length; i++)
-                {
-                    var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                    for (var j = 0; j < edges.Length; j++)
-                    {
-                        var edgeEntity = edges[j].m_Edge;
-                        if (!entityManager.HasComponent<ElectricityFlowEdge>(edgeEntity))
-                            continue;
-
-                        var edge = entityManager.GetComponentData<ElectricityFlowEdge>(edgeEntity);
-                        if ((edge.m_Flags & ElectricityFlowEdgeFlags.Disconnected) == 0)
-                            return true;
-                    }
-                }
-                return false;
-            }
-            finally
-            {
-                nodes.Dispose();
             }
         }
 
@@ -1236,43 +1200,45 @@ namespace MultiSkyLineII
 
         private static bool HasConnectedWaterPipeOutside(EntityManager entityManager, bool sewage)
         {
-            var tradeNodes = entityManager.CreateEntityQuery(
+            using (var tradeNodes = entityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<TradeNode>(),
                 ComponentType.ReadOnly<WaterPipeNode>(),
-                ComponentType.ReadOnly<ConnectedFlowEdge>());
-            if (tradeNodes.IsEmptyIgnoreFilter)
-                return false;
-
-            var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
-            try
+                ComponentType.ReadOnly<ConnectedFlowEdge>()))
             {
-                for (var i = 0; i < nodes.Length; i++)
-                {
-                    var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
-                    for (var j = 0; j < edges.Length; j++)
-                    {
-                        var edgeEntity = edges[j].m_Edge;
-                        if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
-                            continue;
+                if (tradeNodes.IsEmptyIgnoreFilter)
+                    return false;
 
-                        var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
-                        if (sewage)
+                var nodes = tradeNodes.ToEntityArray(Unity.Collections.Allocator.Temp);
+                try
+                {
+                    for (var i = 0; i < nodes.Length; i++)
+                    {
+                        var edges = entityManager.GetBuffer<ConnectedFlowEdge>(nodes[i]);
+                        for (var j = 0; j < edges.Length; j++)
                         {
-                            if ((edge.m_Flags & WaterPipeEdgeFlags.SewageDisconnected) == 0)
-                                return true;
-                        }
-                        else
-                        {
-                            if ((edge.m_Flags & WaterPipeEdgeFlags.WaterDisconnected) == 0)
-                                return true;
+                            var edgeEntity = edges[j].m_Edge;
+                            if (!entityManager.HasComponent<WaterPipeEdge>(edgeEntity))
+                                continue;
+
+                            var edge = entityManager.GetComponentData<WaterPipeEdge>(edgeEntity);
+                            if (sewage)
+                            {
+                                if ((edge.m_Flags & WaterPipeEdgeFlags.SewageDisconnected) == 0)
+                                    return true;
+                            }
+                            else
+                            {
+                                if ((edge.m_Flags & WaterPipeEdgeFlags.WaterDisconnected) == 0)
+                                    return true;
+                            }
                         }
                     }
+                    return false;
                 }
-                return false;
-            }
-            finally
-            {
-                nodes.Dispose();
+                finally
+                {
+                    nodes.Dispose();
+                }
             }
         }
 
@@ -1393,24 +1359,26 @@ namespace MultiSkyLineII
             }
 
             // Reliable fallback for "treated/incinerated" amount from facility components.
-            var facilityQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<GarbageFacility>());
-            if (!facilityQuery.IsEmptyIgnoreFilter)
+            using (var facilityQuery = entityManager.CreateEntityQuery(ComponentType.ReadOnly<GarbageFacility>()))
             {
-                var entities = facilityQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
-                try
+                if (!facilityQuery.IsEmptyIgnoreFilter)
                 {
-                    for (var i = 0; i < entities.Length; i++)
+                    var entities = facilityQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
+                    try
                     {
-                        var facility = entityManager.GetComponentData<GarbageFacility>(entities[i]);
-                        facilityProcessingRate += Math.Max(0, facility.m_ProcessingRate);
+                        for (var i = 0; i < entities.Length; i++)
+                        {
+                            var facility = entityManager.GetComponentData<GarbageFacility>(entities[i]);
+                            facilityProcessingRate += Math.Max(0, facility.m_ProcessingRate);
+                        }
                     }
-                }
-                finally
-                {
-                    entities.Dispose();
-                }
+                    finally
+                    {
+                        entities.Dispose();
+                    }
 
-                foundAny = true;
+                    foundAny = true;
+                }
             }
 
             var garbageAiType = ResolveFirstType("Game.Simulation.GarbageFacilityAISystem");
@@ -2039,42 +2007,11 @@ namespace MultiSkyLineII
                 if (world == null)
                     return false;
 
-                var timeSystemType = ResolveTimeSystemType();
-                if (timeSystemType == null)
-                    return false;
-
-                var getter = typeof(World).GetMethod("GetExistingSystemManaged", AnyInstance, null, new[] { typeof(Type) }, null);
-                if (getter == null)
-                    return false;
-
-                var timeSystem = getter.Invoke(world, new object[] { timeSystemType });
-                if (timeSystem == null)
-                    return false;
-
-                if (TryReadMember(timeSystem, out var rawDate,
-                    "date",
-                    "Date",
-                    "currentDate",
-                    "CurrentDate",
-                    "currentDateTime",
-                    "CurrentDateTime",
-                    "m_Date",
-                    "m_CurrentDate",
-                    "formattedDate",
-                    "dateString"))
+                var timeSystem = world.GetExistingSystemManaged<TimeSystem>();
+                if (timeSystem != null)
                 {
-                    if (rawDate is DateTime dateTime)
-                    {
-                        text = dateTime.ToString("dd/MM/yyyy HH:mm");
-                        return true;
-                    }
-
-                    var asString = rawDate?.ToString();
-                    if (!string.IsNullOrWhiteSpace(asString))
-                    {
-                        text = asString;
-                        return true;
-                    }
+                    text = timeSystem.GetCurrentDateTime().ToString("dd/MM/yyyy HH:mm");
+                    return true;
                 }
             }
             catch
@@ -2082,25 +2019,6 @@ namespace MultiSkyLineII
             }
 
             return false;
-        }
-
-        private static Type ResolveTimeSystemType()
-        {
-            for (var i = 0; i < AppDomain.CurrentDomain.GetAssemblies().Length; i++)
-            {
-                var assembly = AppDomain.CurrentDomain.GetAssemblies()[i];
-                try
-                {
-                    var type = assembly.GetType("Game.Simulation.TimeSystem");
-                    if (type != null)
-                        return type;
-                }
-                catch
-                {
-                }
-            }
-
-            return null;
         }
 
         private static bool TryReadMember(object target, out object value, params string[] memberNames)

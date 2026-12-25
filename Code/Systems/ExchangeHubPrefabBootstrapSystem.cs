@@ -35,31 +35,40 @@ namespace MultiSkyLineII
 
             _attemptedRegistration = true;
 
-            var desiredId = new PrefabID(nameof(BuildingPrefab), ExchangeHubPrefabName);
-            if (_prefabSystem.TryGetPrefab(desiredId, out var existing) &&
-                _prefabSystem.TryGetEntity(existing, out var existingEntity))
+            try
             {
-                ExchangeHubPrefabEntity = existingEntity;
-                ModDiagnostics.Write($"ExchangeHub prefab already available: {ExchangeHubPrefabEntity}");
-                return;
-            }
+                var desiredId = new PrefabID(nameof(BuildingPrefab), ExchangeHubPrefabName);
+                if (_prefabSystem.TryGetPrefab(desiredId, out var existing) &&
+                    _prefabSystem.TryGetEntity(existing, out var existingEntity))
+                {
+                    ExchangeHubPrefabEntity = existingEntity;
+                    ModDiagnostics.Write($"ExchangeHub prefab already available: {ExchangeHubPrefabEntity}");
+                    return;
+                }
 
-            if (!TryGetPreferredBatteryTemplate(out var preferredTemplate))
-            {
-                ModDiagnostics.Write(
-                    $"ExchangeHub prefab registration skipped: preferred battery template '{PreferredBatteryPrefabName}' not found yet.");
+                if (!TryGetPreferredBatteryTemplate(out var preferredTemplate))
+                {
+                    ModDiagnostics.Write(
+                        $"ExchangeHub prefab registration skipped: preferred battery template '{PreferredBatteryPrefabName}' not found yet.");
+                    _attemptedRegistration = false;
+                    _nextRetryTime = now + 1.0;
+                    return;
+                }
+
+                ModDiagnostics.Write($"ExchangeHub trying battery template '{preferredTemplate.name}'");
+                if (TryCreateExchangeHubFromTemplate(preferredTemplate))
+                    return;
+
+                ModDiagnostics.Write("ExchangeHub prefab registration failed: no compatible electricity BuildingPrefab template found.");
                 _attemptedRegistration = false;
                 _nextRetryTime = now + 1.0;
-                return;
             }
-
-            ModDiagnostics.Write($"ExchangeHub trying battery template '{preferredTemplate.name}'");
-            if (TryCreateExchangeHubFromTemplate(preferredTemplate))
-                return;
-
-            ModDiagnostics.Write("ExchangeHub prefab registration failed: no compatible electricity BuildingPrefab template found.");
-            _attemptedRegistration = false;
-            _nextRetryTime = now + 1.0;
+            catch (Exception e)
+            {
+                ModDiagnostics.Warn($"ExchangeHubPrefabBootstrapSystem error: {e}");
+                _attemptedRegistration = false;
+                _nextRetryTime = now + 5.0;
+            }
         }
 
         private bool TryCreateExchangeHubFromTemplate(BuildingPrefab template)
@@ -69,15 +78,22 @@ namespace MultiSkyLineII
                 return false;
 
             duplicate.active = true;
-            EnsureComponentCopied<UIObjectData>(template, duplicate);
-            EnsureComponentCopied<PlaceableObjectData>(template, duplicate);
-            EnsureComponentCopied<ServiceObjectData>(template, duplicate);
-            EnsureComponentCopied<UtilityObjectData>(template, duplicate);
-
-            // Ensure the hub is always placeable in sandbox/testing contexts.
-            RemoveIfExists<UnlockRequirementData>(duplicate);
-            RemoveIfExists<ObjectBuiltRequirementData>(duplicate);
-            RemoveIfExists<StrictObjectBuiltRequirementData>(duplicate);
+            if (duplicate.Has<Unlockable>())
+            {
+                duplicate.Remove<Unlockable>();
+            }
+            if (duplicate.Has<Game.Prefabs.Battery>())
+            {
+                duplicate.Remove<Game.Prefabs.Battery>();
+            }
+            var powerPlant = duplicate.AddOrGetComponent<PowerPlant>();
+            powerPlant.m_ElectricityProduction = 0;
+            if (duplicate.TryGet<ServiceConsumption>(out var consumption))
+            {
+                consumption.m_Upkeep = 0;
+                consumption.m_ElectricityConsumption = 0;
+                consumption.m_WaterConsumption = 0;
+            }
 
             if (!_prefabSystem.AddPrefab(duplicate))
             {
@@ -106,12 +122,30 @@ namespace MultiSkyLineII
                 {
                     ExchangeHubPrefabEntity = hubPrefabEntity;
                     ModDiagnostics.Write($"ExchangeHub prefab resolved by ID after registration: {ExchangeHubPrefabEntity}");
+                    duplicate = resolvedPrefab as BuildingPrefab ?? duplicate;
                 }
                 else
                 {
                     ModDiagnostics.Write("ExchangeHub prefab registration warning: prefab entity not resolved after registration.");
                     return false;
                 }
+            }
+
+            try
+            {
+                EnsureComponentCopied<UIObjectData>(template, duplicate);
+                EnsureComponentCopied<PlaceableObjectData>(template, duplicate);
+                EnsureComponentCopied<ServiceObjectData>(template, duplicate);
+                EnsureComponentCopied<UtilityObjectData>(template, duplicate);
+
+                // Ensure the hub is always placeable in sandbox/testing contexts.
+                RemoveIfExists<UnlockRequirementData>(duplicate);
+                RemoveIfExists<ObjectBuiltRequirementData>(duplicate);
+                RemoveIfExists<StrictObjectBuiltRequirementData>(duplicate);
+            }
+            catch (Exception e)
+            {
+                ModDiagnostics.Warn($"ExchangeHub post-registration component adjustment failed: {e.Message}");
             }
 
             return true;
@@ -129,43 +163,47 @@ namespace MultiSkyLineII
             }
 
             // Broad prefab lookup over all building-prefab entities currently loaded.
-            var buildingPrefabQuery = EntityManager.CreateEntityQuery(
-                ComponentType.ReadOnly<BuildingData>());
-            if (!buildingPrefabQuery.IsEmptyIgnoreFilter)
+            using (var buildingPrefabQuery = EntityManager.CreateEntityQuery(
+                ComponentType.ReadOnly<BuildingData>()))
             {
-                using (var candidates = buildingPrefabQuery.ToEntityArray(Allocator.Temp))
+                if (!buildingPrefabQuery.IsEmptyIgnoreFilter)
                 {
-                    for (var i = 0; i < candidates.Length; i++)
+                    using (var candidates = buildingPrefabQuery.ToEntityArray(Allocator.Temp))
                     {
-                        if (!_prefabSystem.TryGetPrefab(candidates[i], out PrefabBase candidateBase) ||
-                            candidateBase is not BuildingPrefab candidateBuilding)
-                            continue;
-                        if (!string.Equals(candidateBuilding.name, PreferredBatteryPrefabName, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        template = candidateBuilding;
-                        ModDiagnostics.Write($"ExchangeHub resolved preferred template from BuildingData query: '{candidateBuilding.name}'.");
-                        return true;
+                        for (var i = 0; i < candidates.Length; i++)
+                        {
+                            if (!_prefabSystem.TryGetPrefab(candidates[i], out PrefabBase candidateBase) ||
+                                candidateBase is not BuildingPrefab candidateBuilding)
+                                continue;
+                            if (!string.Equals(candidateBuilding.name, PreferredBatteryPrefabName, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            template = candidateBuilding;
+                            ModDiagnostics.Write($"ExchangeHub resolved preferred template from BuildingData query: '{candidateBuilding.name}'.");
+                            return true;
+                        }
                     }
                 }
             }
 
-            var query = EntityManager.CreateEntityQuery(
+            using (var query = EntityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<UIObjectData>(),
-                ComponentType.ReadOnly<PlaceableObjectData>());
-            if (query.IsEmptyIgnoreFilter)
-                return false;
-
-            using (var candidates = query.ToEntityArray(Allocator.Temp))
+                ComponentType.ReadOnly<PlaceableObjectData>()))
             {
-                for (var i = 0; i < candidates.Length; i++)
-                {
-                    if (!_prefabSystem.TryGetPrefab(candidates[i], out BuildingPrefab candidate) || candidate == null)
-                        continue;
-                    if (!string.Equals(candidate.name, PreferredBatteryPrefabName, StringComparison.OrdinalIgnoreCase))
-                        continue;
+                if (query.IsEmptyIgnoreFilter)
+                    return false;
 
-                    template = candidate;
-                    return true;
+                using (var candidates = query.ToEntityArray(Allocator.Temp))
+                {
+                    for (var i = 0; i < candidates.Length; i++)
+                    {
+                        if (!_prefabSystem.TryGetPrefab(candidates[i], out BuildingPrefab candidate) || candidate == null)
+                            continue;
+                        if (!string.Equals(candidate.name, PreferredBatteryPrefabName, StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        template = candidate;
+                        return true;
+                    }
                 }
             }
 

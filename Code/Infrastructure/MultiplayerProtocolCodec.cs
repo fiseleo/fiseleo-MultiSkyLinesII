@@ -311,7 +311,7 @@ namespace MultiSkyLineII
                 {
                     Id = Uri.UnescapeDataString(fields[0]),
                     SellerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[1])),
-                    BuyerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
+                    BuyerPlayer = string.IsNullOrWhiteSpace(fields[2]) ? string.Empty : NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
                     Resource = Enum.IsDefined(typeof(MultiplayerContractResource), resourceId)
                         ? (MultiplayerContractResource)resourceId
                         : MultiplayerContractResource.Electricity,
@@ -371,7 +371,7 @@ namespace MultiSkyLineII
                 {
                     Id = Uri.UnescapeDataString(fields[0]),
                     SellerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[1])),
-                    BuyerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
+                    BuyerPlayer = string.IsNullOrWhiteSpace(fields[2]) ? string.Empty : NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
                     Resource = Enum.IsDefined(typeof(MultiplayerContractResource), resourceId)
                         ? (MultiplayerContractResource)resourceId
                         : MultiplayerContractResource.Electricity,
@@ -422,7 +422,7 @@ namespace MultiSkyLineII
                 {
                     Id = id,
                     SellerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[1])),
-                    BuyerPlayer = NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
+                    BuyerPlayer = string.IsNullOrWhiteSpace(fields[2]) ? string.Empty : NormalizePlayerName(Uri.UnescapeDataString(fields[2])),
                     Payment = payment
                 });
             }
@@ -511,6 +511,25 @@ namespace MultiSkyLineII
                 UnitsPerTick = unitsPerTick,
                 PricePerTick = pricePerTick
             };
+            return true;
+        }
+
+        public static string SerializeNotice(string message)
+        {
+            return $"NOTICE|{Uri.EscapeDataString(message ?? string.Empty)}";
+        }
+
+        public static bool TryParseNotice(string line, out string message)
+        {
+            message = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 2 || !string.Equals(parts[0], "NOTICE", StringComparison.Ordinal))
+                return false;
+
+            message = Uri.UnescapeDataString(parts[1] ?? string.Empty);
             return true;
         }
 

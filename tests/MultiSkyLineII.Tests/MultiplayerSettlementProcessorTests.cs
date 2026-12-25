@@ -132,6 +132,53 @@ public class MultiplayerSettlementProcessorTests
         Assert.DoesNotContain("c1", failures.Keys);
     }
 
+    [Fact]
+    public void ApplyIfDue_SellerInDeficit_FailsEvenWithCommittedOutgoing()
+    {
+        var contracts = new List<MultiplayerContract>
+        {
+            new MultiplayerContract
+            {
+                Id = "c-def",
+                SellerPlayer = "Seller",
+                BuyerPlayer = "Buyer",
+                Resource = MultiplayerContractResource.Electricity,
+                UnitsPerTick = 100,
+                EffectiveUnitsPerTick = 100,
+                PricePerTick = 50
+            }
+        };
+        var pending = new List<MultiplayerContractProposal>();
+        var remoteStates = new Dictionary<string, MultiplayerResourceState>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Seller"] = new MultiplayerResourceState
+            {
+                Name = "Seller",
+                Money = 5000,
+                ElectricityProduction = 50,
+                ElectricityConsumption = 100
+            },
+            ["Buyer"] = new MultiplayerResourceState
+            {
+                Name = "Buyer",
+                Money = 5000,
+                ElectricityProduction = 200,
+                ElectricityConsumption = 100
+            }
+        };
+        var effective = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var failures = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var next = DateTime.UtcNow.AddSeconds(-1);
+
+        var ctx = CreateContext(contracts, pending, remoteStates, effective, failures, next, out _, out var events, out _);
+        ctx.ContractCancelFailureThreshold = 1;
+
+        MultiplayerSettlementProcessor.ApplyIfDue(DateTime.UtcNow, ctx);
+
+        Assert.Empty(events);
+        Assert.Empty(contracts);
+    }
+
     private static MultiplayerSettlementProcessor.Context CreateContext(
         List<MultiplayerContract> contracts,
         List<MultiplayerContractProposal> proposals,
@@ -171,6 +218,7 @@ public class MultiplayerSettlementProcessorTests
             NormalizePlayerName = s => string.IsNullOrWhiteSpace(s) ? "Unknown Player" : s.Trim(),
             CanUseTransferInfrastructure = MultiplayerContractRules.CanUseTransferInfrastructure,
             GetSellerAvailable = (resource, state) => MultiplayerContractRules.GetSellerAvailable(resource, state),
+            GetSellerSignedSurplus = MultiplayerContractRules.GetSellerSignedSurplus,
             GetCommittedOutgoingUnits = (seller, resource) => MultiplayerContractRules.GetCommittedOutgoingUnits(contracts, seller, resource, s => string.IsNullOrWhiteSpace(s) ? "Unknown Player" : s.Trim()),
             AddDebugLog = _ => { },
             QueuePendingLocalMoneyDelta = value => capturedDeltas.Add(value),

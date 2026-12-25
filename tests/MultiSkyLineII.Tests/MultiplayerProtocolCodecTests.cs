@@ -123,4 +123,40 @@ public class MultiplayerProtocolCodecTests
         Assert.False(wrongProposals);
         Assert.False(wrongSettles);
     }
+
+    [Fact]
+    public void Proposals_RoundTrip_PublicOfferPreservesEmptyBuyer()
+    {
+        var proposals = new List<MultiplayerContractProposal>
+        {
+            new MultiplayerContractProposal
+            {
+                Id = "p-pub",
+                SellerPlayer = "Alice",
+                BuyerPlayer = string.Empty,
+                Resource = MultiplayerContractResource.Electricity,
+                UnitsPerTick = 500,
+                PricePerTick = 200,
+                CreatedUtc = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
+            }
+        };
+
+        var line = MultiplayerProtocolCodec.SerializeProposals(proposals);
+        var ok = MultiplayerProtocolCodec.TryParseProposals(line, out var parsed);
+
+        Assert.True(ok);
+        Assert.Single(parsed);
+        Assert.Equal("Alice", parsed[0].SellerPlayer);
+        Assert.Equal(string.Empty, parsed[0].BuyerPlayer);
+    }
+
+    [Fact]
+    public void Notice_RoundTrip_PreservesMessage()
+    {
+        var line = MultiplayerProtocolCodec.SerializeNotice("Error: Seller has no exportable surplus.");
+        var ok = MultiplayerProtocolCodec.TryParseNotice(line, out var message);
+
+        Assert.True(ok);
+        Assert.Equal("Error: Seller has no exportable surplus.", message);
+    }
 }

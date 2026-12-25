@@ -1,3 +1,6 @@
-- Rework UI
-- Rework all code base
-- Adding trash stats
+- Add real ECS `MultiplayerUtilityTransferSystem` running before `ElectricityFlowSystem` to apply Electricity, Water, and Sewage contract deltas reliably every simulation tick
+- Configure `MS2 Exchange Hub` prefab with `PowerPlant` (removing `Battery`) so placed hubs inject imported electricity cleanly into the power grid
+- Fix multi-client hosting (`HostClientSession` per client instead of overwriting a single `_client`) and prevent historical settlement replay on reconnect
+- Fix public proposal `BuyerPlayer` parsing, add seller proposal withdrawal, add host-to-client `NOTICE` feedback, and fix deficit seller settlement checks
+- Upgrade HUD with session status banner, simulation date/speed badge, border connection indicators, targeted buyer selector, live ECS transfer telemetry, delivery status, and full `en-US` / `fr-FR` / `zh-HANT` localization
+- Update compatibility for Cities: Skylines II 1.7.0f1 (Entities 1.3.10) and fix UI module banner / `hasCSS` export
