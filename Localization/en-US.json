@@ -149,6 +149,7 @@
     { "key": "ui.resource_sewage", "value": "Sewage" },
     { "key": "ui.resource_waste", "value": "Waste" },
     { "key": "ui.resource_unknown", "value": "Unknown" },
+    { "key": "ui.reset_button_pos", "value": "Reset Button" },
     { "key": "ui.launcher_open", "value": "MS2 OPEN" },
     { "key": "ui.launcher_closed", "value": "MS2" }
   ]

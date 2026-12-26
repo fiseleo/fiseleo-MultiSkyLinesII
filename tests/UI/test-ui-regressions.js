@@ -118,4 +118,21 @@ assert(
   "OverviewTab must support multi-modal transit border pills."
 );
 
+assert(
+  source.includes("MultiSkyLinesII_launcher_pos_v1"),
+  "LauncherButton must persist custom position in localStorage."
+);
+assert(
+  source.includes("resetLauncherPos"),
+  "UI module must provide `resetLauncherPos` for resetting launcher button position."
+);
+assert(
+  source.includes("onMouseDown: handleMouseDown"),
+  "LauncherButton must support mouse dragging."
+);
+assert(
+  source.includes('"reset_button_pos"'),
+  "MultiplayerPanel header must include localized reset button control."
+);
+
 console.log("UI regression checks passed.");

@@ -4,7 +4,8 @@ Continued CS2 1.7 fork of **MS2 - MultiSkyLines II** (original author: **E3GE**,
 
 Bring your cities together with real-time multiplayer resource trading, **multi-modal cross-city transit**, **UPnP auto port forwarding**, **mod synchronization**, chat, and **real-time 3D co-op city visiting** for **Cities: Skylines II 1.7**.
 
-### Main features (v1.70)
+### Main features (v1.71)
+- **Draggable MS2 HUD Launcher Button**: drag the **MS2** button anywhere on screen with automatic persistent position saving (`localStorage`), viewport clamping, a clean default position (`top: 14rem, right: 240rem`) clear of top-right panels like Traffic Manager, and a one-click **Reset Button** control in the header
 - **Multi-Modal Cross-City Transit and Trade Economy**: bridges **Road** (cars and trucks), **Train**, **Ship**, and **Air** outside connections between cities (`ROADFLOW` modes 0 to 3), earning balanced cross-city trade revenue credited directly to your treasury
 - **Real-Time 3D Visit Collaboration**:
   - **Zoning Sync** (`WORLDZONE`) with compact palette and RLE encoding

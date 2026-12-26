@@ -149,6 +149,7 @@
     { "key": "ui.resource_sewage", "value": "Eaux usees" },
     { "key": "ui.resource_waste", "value": "Dechets" },
     { "key": "ui.resource_unknown", "value": "Inconnue" },
+    { "key": "ui.reset_button_pos", "value": "Reinitialiser bouton" },
     { "key": "ui.launcher_open", "value": "MS2 OUVERT" },
     { "key": "ui.launcher_closed", "value": "MS2" }
   ]

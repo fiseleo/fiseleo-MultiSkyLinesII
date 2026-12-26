@@ -1,6 +1,4 @@
-- Add **Multi-Modal Cross-City Transit** (Road, Train, Ship, and Air) with balanced cross-city **Trade Revenue** credited to your city treasury
-- Add **Real-Time 3D Visit Collaboration**: live **Zoning Sync** (`WORLDZONE`), **3D Map Ping** beacons (`MAPPIN`), and optional **Co-op Build** (`COOPSTATE`) with echo suppression
-- Add **Auto UPnP Port Forwarding** (`UpnpPortMapper`) with automatic router discovery, port mapping on Host start, cleanup on stop, and a **Copy WAN** button in the HUD
-- Add **Mod Synchronization** (`Mods` tab, `ModSyncService`, `ModSyncComparer`): exchanges active Paradox Mods playset and local mods, detects missing mods and version mismatches, and provides one-click **Sync Missing Mods** (`SubscribeAll` and enable)
-- Upgrade `Tools/MockClient` for v1.70 testing (multi-modal borders, `MODLIST`, `convoy`, `visitjoin`, `visitleave`, `pingmap`, `mods`)
-- Add full `en-US`, `fr-FR`, and `zh-HANT` localization and unit/UI regression tests for all v1.70 features
+- Make the in-game **MS2** launcher button freely draggable anywhere on screen with automatic persistent position saving (`localStorage`) and viewport boundary clamping
+- Move the default **MS2** button position to the left of the top-right toolbar (`top: 14rem, right: 240rem`) so it no longer overlaps Traffic Manager or other top-right panels
+- Add a **Reset Button** (`重置按鈕位置`) control in the MS2 panel header to restore the default button position at any time (localized in `en-US`, `fr-FR`, and `zh-HANT`)
+- Add UI regression tests for draggable launcher positioning and reset behavior

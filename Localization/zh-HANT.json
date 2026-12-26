@@ -149,6 +149,7 @@
     { "key": "ui.resource_sewage", "value": "污水" },
     { "key": "ui.resource_waste", "value": "垃圾" },
     { "key": "ui.resource_unknown", "value": "未知" },
+    { "key": "ui.reset_button_pos", "value": "重置按鈕位置" },
     { "key": "ui.launcher_open", "value": "MS2 開啟" },
     { "key": "ui.launcher_closed", "value": "MS2" }
   ]

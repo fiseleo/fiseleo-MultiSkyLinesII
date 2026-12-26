@@ -913,6 +913,7 @@ namespace MultiSkyLineII
             AppendProp(sb, "resource_sewage", L(locale, "ui.resource_sewage", "Sewage")); sb.Append(',');
             AppendProp(sb, "resource_waste", L(locale, "ui.resource_waste", "Waste")); sb.Append(',');
             AppendProp(sb, "resource_unknown", L(locale, "ui.resource_unknown", "Unknown")); sb.Append(',');
+            AppendProp(sb, "reset_button_pos", L(locale, "ui.reset_button_pos", "Reset Button")); sb.Append(',');
             AppendProp(sb, "launcher_open", L(locale, "ui.launcher_open", "MS2 OPEN")); sb.Append(',');
             AppendProp(sb, "launcher_closed", L(locale, "ui.launcher_closed", "MS2"));
             sb.Append('}');

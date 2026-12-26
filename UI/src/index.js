@@ -1012,7 +1012,12 @@ function MultiplayerPanel() {
         "div",
         { style: styles.header },
         React.createElement("div", null, React.createElement("div", { style: styles.title }, tr(ui, "title", "MultiSkyLines II")), React.createElement("div", { style: styles.meta }, `Version ${data.version || "?"}`)),
-        React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("toggleVisible") }, tr(ui, "close", "Close"))
+        React.createElement(
+          "div",
+          { style: { display: "flex", gap: "6rem", alignItems: "center" } },
+          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => resetLauncherPos() }, tr(ui, "reset_button_pos", "Reset Button")),
+          React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("toggleVisible") }, tr(ui, "close", "Close"))
+        )
       ),
       React.createElement(
         "div",
@@ -1028,12 +1033,173 @@ function MultiplayerPanel() {
   );
 }
 
+const LAUNCHER_POS_KEY = "MultiSkyLinesII_launcher_pos_v1";
+const launcherPosResetListeners = new Set();
+
+function loadLauncherPos() {
+  try {
+    const raw = window.localStorage.getItem(LAUNCHER_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      return { x: parsed.x, y: parsed.y };
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveLauncherPos(pos) {
+  try {
+    if (pos) {
+      window.localStorage.setItem(LAUNCHER_POS_KEY, JSON.stringify(pos));
+    } else {
+      window.localStorage.removeItem(LAUNCHER_POS_KEY);
+    }
+  } catch (e) {}
+}
+
+function clampLauncherPos(x, y, width, height) {
+  const maxX = Math.max(8, (window.innerWidth || 1920) - (width || 64) - 8);
+  const maxY = Math.max(8, (window.innerHeight || 1080) - (height || 32) - 8);
+  return {
+    x: Math.round(Math.min(Math.max(8, x), maxX)),
+    y: Math.round(Math.min(Math.max(8, y), maxY))
+  };
+}
+
+function resetLauncherPos() {
+  saveLauncherPos(null);
+  launcherPosResetListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch (e) {}
+  });
+}
+
 function LauncherButton() {
   const visible = useValue(visible$);
+  const [pos, setPos] = React.useState(() => loadLauncherPos());
+  const [dragging, setDragging] = React.useState(false);
+  const boxRef = React.useRef(null);
+  const dragRef = React.useRef(null);
+  const suppressClickRef = React.useRef(false);
+  const cleanupDragRef = React.useRef(null);
+
   React.useEffect(() => {
     safeTrigger("uiReady");
     safeTrigger("uiPing", "launcher mounted");
   }, []);
+
+  React.useEffect(() => {
+    const onReset = () => setPos(null);
+    launcherPosResetListeners.add(onReset);
+    const onResize = () => {
+      setPos((prev) => {
+        if (!prev) return null;
+        const rect = boxRef.current ? boxRef.current.getBoundingClientRect() : null;
+        return clampLauncherPos(prev.x, prev.y, rect ? rect.width : 64, rect ? rect.height : 32);
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      launcherPosResetListeners.delete(onReset);
+      window.removeEventListener("resize", onResize);
+      if (cleanupDragRef.current) {
+        cleanupDragRef.current();
+        cleanupDragRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleMouseDown = (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    const rect = boxRef.current ? boxRef.current.getBoundingClientRect() : null;
+    const startLeft = rect ? rect.left : pos ? pos.x : 16;
+    const startTop = rect ? rect.top : pos ? pos.y : 16;
+    const width = rect ? rect.width : 64;
+    const height = rect ? rect.height : 32;
+    dragRef.current = {
+      startX: ev.clientX,
+      startY: ev.clientY,
+      startLeft,
+      startTop,
+      width,
+      height,
+      moved: false,
+      lastPos: null
+    };
+
+    const onMouseMove = (mv) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const dx = mv.clientX - drag.startX;
+      const dy = mv.clientY - drag.startY;
+      if (!drag.moved && dx * dx + dy * dy > 25) {
+        drag.moved = true;
+        setDragging(true);
+      }
+      if (drag.moved) {
+        const next = clampLauncherPos(drag.startLeft + dx, drag.startTop + dy, drag.width, drag.height);
+        drag.lastPos = next;
+        setPos(next);
+      }
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      cleanupDragRef.current = null;
+      const drag = dragRef.current;
+      dragRef.current = null;
+      if (drag && drag.moved) {
+        suppressClickRef.current = true;
+        if (drag.lastPos) {
+          saveLauncherPos(drag.lastPos);
+        }
+        setDragging(false);
+        setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    if (cleanupDragRef.current) {
+      cleanupDragRef.current();
+    }
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    cleanupDragRef.current = () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  };
+
+  const handleClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    safeTrigger("toggleVisible");
+  };
+
+  const containerStyle = pos
+    ? {
+        position: "absolute",
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        pointerEvents: "auto",
+        zIndex: 50
+      }
+    : {
+        position: "absolute",
+        top: "14rem",
+        right: "240rem",
+        pointerEvents: "auto",
+        zIndex: 50
+      };
 
   return React.createElement(
     Portal,
@@ -1041,21 +1207,18 @@ function LauncherButton() {
     React.createElement(
       "div",
       {
-        style: {
-          position: "absolute",
-          top: "68rem",
-          right: "18rem",
-          pointerEvents: "auto",
-          zIndex: 50
-        }
+        ref: boxRef,
+        style: containerStyle
       },
       React.createElement(
         "button",
         {
           type: "button",
-          onClick: () => safeTrigger("toggleVisible"),
+          title: "MS2 (Click / Drag)",
+          onMouseDown: handleMouseDown,
+          onClick: handleClick,
           style: {
-            border: "1rem solid rgba(133,178,217,0.78)",
+            border: dragging ? "1rem solid rgba(255,255,255,0.95)" : "1rem solid rgba(133,178,217,0.78)",
             borderRadius: "10rem",
             background: visible ? "rgba(76,129,181,0.95)" : "rgba(45,74,105,0.9)",
             color: "#eef7ff",
@@ -1063,7 +1226,8 @@ function LauncherButton() {
             fontSize: "12rem",
             fontWeight: 700,
             letterSpacing: "0.2rem",
-            cursor: "pointer",
+            cursor: dragging ? "grabbing" : "grab",
+            userSelect: "none",
             boxShadow: "0 6rem 16rem rgba(0,0,0,0.35)"
           }
         },
