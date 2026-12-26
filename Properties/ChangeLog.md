@@ -1,8 +1,6 @@
-- Fix Paradox Mods localization path so Traditional Chinese (`zh-HANT`) and French (`fr-FR`) load reliably from `.cache/Mods/pdx_mods/174115_*/Localization/`
-- Remove periodic assembly-scanning garbage reflection fallback to eliminate 150-230ms frame hitches
-- Add **Garbage / Waste Processing** contracts (completing all 4 utilities: Electricity, Water, Sewage, Waste)
-- Add optional **Room Password** (`AUTH`) protection for hosted rooms
-- Show Host **LAN IP** in the HUD with one-click **Copy IP** button
-- Add real-time **Chat** tab and system trade event feed
-- Add **View City** (live aerial JPEG snapshot) and **Visit 3D City** (chunked `.cok` save transfer + one-click load) with `Allow City Snapshots and Visits` toggle
-- Add Paradox Mods store screenshots
+- Add **Cross-City Road Bridge** (`CrossCityRoadBridgeSystem` and `CrossCityRoadOverlaySystem`): detects highway outside connections on both cities and forwards real cars and cargo trucks between cities with live Sent/Arrived counters, custom border labels, incoming vehicle tags, 3D portal rings, and a **Send Test Convoy** button
+- Add **Real-Time 3D City Visit** (`RealTimeCityVisitSystem` and `RealTimeVisitOverlaySystem`): syncs newly built buildings/objects, new roads, bulldozed entities, simulation speed, and a live 3D host camera beacon in real time while visiting a friend's city
+- Add **Follow Host Camera**, **Jump to Host**, automatic pre-visit backup (`MS2_ReturnBackup`), frozen own-city stats during visits, and one-click **Return to My City**
+- Add **Live Stream** continuous viewport mode inside `View City` with reusable capture textures (no per-frame texture allocation)
+- Add `Road (N)` border pill in the Players tab and full `en-US` / `fr-FR` / `zh-HANT` localization for all new features
+- Add `RoadBridgeEnabled` option in Mod Settings

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace MultiSkyLineII
@@ -47,7 +48,7 @@ namespace MultiSkyLineII
         {
             var encoded = Uri.EscapeDataString(NormalizePlayerName(state.Name));
             var encodedDate = Uri.EscapeDataString(state.SimulationDateText ?? string.Empty);
-            return $"STATE|{encoded}|{state.Money}|{state.Population}|{state.ElectricityProduction}|{state.ElectricityConsumption}|{state.ElectricityFulfilledConsumption}|{state.FreshWaterCapacity}|{state.FreshWaterConsumption}|{state.FreshWaterFulfilledConsumption}|{state.SewageCapacity}|{state.SewageConsumption}|{state.SewageFulfilledConsumption}|{state.PingMs}|{(state.IsPaused ? 1 : 0)}|{state.SimulationSpeed}|{encodedDate}|{(state.HasElectricityOutsideConnection ? 1 : 0)}|{(state.HasWaterOutsideConnection ? 1 : 0)}|{(state.HasSewageOutsideConnection ? 1 : 0)}|{state.GarbageProduction}|{state.GarbageProcessingCapacity}|{state.GarbageProcessed}";
+            return $"STATE|{encoded}|{state.Money}|{state.Population}|{state.ElectricityProduction}|{state.ElectricityConsumption}|{state.ElectricityFulfilledConsumption}|{state.FreshWaterCapacity}|{state.FreshWaterConsumption}|{state.FreshWaterFulfilledConsumption}|{state.SewageCapacity}|{state.SewageConsumption}|{state.SewageFulfilledConsumption}|{state.PingMs}|{(state.IsPaused ? 1 : 0)}|{state.SimulationSpeed}|{encodedDate}|{(state.HasElectricityOutsideConnection ? 1 : 0)}|{(state.HasWaterOutsideConnection ? 1 : 0)}|{(state.HasSewageOutsideConnection ? 1 : 0)}|{state.GarbageProduction}|{state.GarbageProcessingCapacity}|{state.GarbageProcessed}|{(state.HasRoadOutsideConnection ? 1 : 0)}|{state.RoadOutsideConnectionCount}";
         }
 
         public static bool TryParseState(string line, out MultiplayerResourceState state)
@@ -83,6 +84,8 @@ namespace MultiSkyLineII
             var garbageProduction = 0;
             var garbageProcessingCapacity = 0;
             var garbageProcessed = 0;
+            var hasRoadOutside = false;
+            var roadOutsideCount = 0;
             if (parts.Length >= 17)
             {
                 if (int.TryParse(parts[14], out var pausedFlag))
@@ -112,6 +115,13 @@ namespace MultiSkyLineII
                 _ = int.TryParse(parts[22], out garbageProcessed);
             }
 
+            if (parts.Length >= 25)
+            {
+                hasRoadOutside = string.Equals(parts[23], "1", StringComparison.Ordinal);
+                _ = int.TryParse(parts[24], out roadOutsideCount);
+                if (roadOutsideCount < 0) roadOutsideCount = 0;
+            }
+
             state = new MultiplayerResourceState
             {
                 Name = NormalizePlayerName(Uri.UnescapeDataString(parts[1])),
@@ -133,6 +143,8 @@ namespace MultiSkyLineII
                 HasElectricityOutsideConnection = hasElectricityOutside,
                 HasWaterOutsideConnection = hasWaterOutside,
                 HasSewageOutsideConnection = hasSewageOutside,
+                HasRoadOutsideConnection = hasRoadOutside,
+                RoadOutsideConnectionCount = roadOutsideCount,
                 IsPaused = isPaused,
                 SimulationSpeed = simulationSpeed,
                 SimulationDateText = simulationDateText,
@@ -144,7 +156,7 @@ namespace MultiSkyLineII
         public static string SerializeSnapshot(IReadOnlyList<MultiplayerResourceState> states)
         {
             var entries = states
-                .Select(s => $"{Uri.EscapeDataString(s.Name ?? "Unknown")},{s.Money},{s.Population},{s.ElectricityProduction},{s.ElectricityConsumption},{s.ElectricityFulfilledConsumption},{s.FreshWaterCapacity},{s.FreshWaterConsumption},{s.FreshWaterFulfilledConsumption},{s.SewageCapacity},{s.SewageConsumption},{s.SewageFulfilledConsumption},{s.PingMs},{(s.IsPaused ? 1 : 0)},{s.SimulationSpeed},{Uri.EscapeDataString(s.SimulationDateText ?? string.Empty)},{(s.HasElectricityOutsideConnection ? 1 : 0)},{(s.HasWaterOutsideConnection ? 1 : 0)},{(s.HasSewageOutsideConnection ? 1 : 0)},{s.GarbageProduction},{s.GarbageProcessingCapacity},{s.GarbageProcessed}")
+                .Select(s => $"{Uri.EscapeDataString(s.Name ?? "Unknown")},{s.Money},{s.Population},{s.ElectricityProduction},{s.ElectricityConsumption},{s.ElectricityFulfilledConsumption},{s.FreshWaterCapacity},{s.FreshWaterConsumption},{s.FreshWaterFulfilledConsumption},{s.SewageCapacity},{s.SewageConsumption},{s.SewageFulfilledConsumption},{s.PingMs},{(s.IsPaused ? 1 : 0)},{s.SimulationSpeed},{Uri.EscapeDataString(s.SimulationDateText ?? string.Empty)},{(s.HasElectricityOutsideConnection ? 1 : 0)},{(s.HasWaterOutsideConnection ? 1 : 0)},{(s.HasSewageOutsideConnection ? 1 : 0)},{s.GarbageProduction},{s.GarbageProcessingCapacity},{s.GarbageProcessed},{(s.HasRoadOutsideConnection ? 1 : 0)},{s.RoadOutsideConnectionCount}")
                 .ToArray();
             return "LIST|" + string.Join("|", entries);
         }
@@ -218,6 +230,15 @@ namespace MultiSkyLineII
                     _ = int.TryParse(entry[21], out garbageProcessed);
                 }
 
+                var hasRoadOutside = false;
+                var roadOutsideCount = 0;
+                if (entry.Length >= 24)
+                {
+                    hasRoadOutside = string.Equals(entry[22], "1", StringComparison.Ordinal);
+                    _ = int.TryParse(entry[23], out roadOutsideCount);
+                    if (roadOutsideCount < 0) roadOutsideCount = 0;
+                }
+
                 parsed.Add(new MultiplayerResourceState
                 {
                     Name = NormalizePlayerName(Uri.UnescapeDataString(entry[0])),
@@ -239,6 +260,8 @@ namespace MultiSkyLineII
                     HasElectricityOutsideConnection = hasElectricityOutside,
                     HasWaterOutsideConnection = hasWaterOutside,
                     HasSewageOutsideConnection = hasSewageOutside,
+                    HasRoadOutsideConnection = hasRoadOutside,
+                    RoadOutsideConnectionCount = roadOutsideCount,
                     IsPaused = isPaused,
                     SimulationSpeed = simulationSpeed,
                     SimulationDateText = simulationDateText,
@@ -797,6 +820,307 @@ namespace MultiSkyLineII
             return parts.Length == 2 &&
                    string.Equals(parts[0], "PINGRSP", StringComparison.Ordinal) &&
                    long.TryParse(parts[1], out id);
+        }
+
+        internal struct RoadFlowMessage
+        {
+            public string FromPlayer;
+            public string ToPlayer;
+            public int Cars;
+            public int Trucks;
+            public int BorderDir;
+            public int CargoResource;
+        }
+
+        internal struct CameraSyncMessage
+        {
+            public string HostPlayer;
+            public float PivotX;
+            public float PivotY;
+            public float PivotZ;
+            public float PosX;
+            public float PosY;
+            public float PosZ;
+            public float AngleX;
+            public float AngleY;
+            public float Zoom;
+            public bool IsPaused;
+            public int SimSpeed;
+        }
+
+        internal struct WorldObjectAddMessage
+        {
+            public string HostPlayer;
+            public string PrefabType;
+            public string PrefabName;
+            public float PosX;
+            public float PosY;
+            public float PosZ;
+            public float RotX;
+            public float RotY;
+            public float RotZ;
+            public float RotW;
+            public float Elevation;
+        }
+
+        internal struct WorldNetAddMessage
+        {
+            public string HostPlayer;
+            public string PrefabType;
+            public string PrefabName;
+            public float Ax;
+            public float Ay;
+            public float Az;
+            public float Bx;
+            public float By;
+            public float Bz;
+            public float Cx;
+            public float Cy;
+            public float Cz;
+            public float Dx;
+            public float Dy;
+            public float Dz;
+            public float Elev0;
+            public float Elev1;
+        }
+
+        internal struct WorldEntityDeleteMessage
+        {
+            public string HostPlayer;
+            public string Kind;
+            public string PrefabName;
+            public float X;
+            public float Y;
+            public float Z;
+        }
+
+        private static string F(float value)
+        {
+            return value.ToString("R", CultureInfo.InvariantCulture);
+        }
+
+        private static bool TryF(string text, out float value)
+        {
+            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        public static string SerializeRoadFlow(RoadFlowMessage msg)
+        {
+            return $"ROADFLOW|{Uri.EscapeDataString(msg.FromPlayer ?? string.Empty)}|{Uri.EscapeDataString(msg.ToPlayer ?? string.Empty)}|{msg.Cars}|{msg.Trucks}|{msg.BorderDir}|{msg.CargoResource}";
+        }
+
+        public static bool TryParseRoadFlow(string line, out RoadFlowMessage msg)
+        {
+            msg = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 7 || !string.Equals(parts[0], "ROADFLOW", StringComparison.Ordinal))
+                return false;
+
+            if (!int.TryParse(parts[3], out var cars) ||
+                !int.TryParse(parts[4], out var trucks) ||
+                !int.TryParse(parts[5], out var borderDir) ||
+                !int.TryParse(parts[6], out var cargoResource))
+                return false;
+
+            msg = new RoadFlowMessage
+            {
+                FromPlayer = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                ToPlayer = string.IsNullOrWhiteSpace(parts[2]) ? string.Empty : NormalizePlayerName(Uri.UnescapeDataString(parts[2])),
+                Cars = Math.Max(0, cars),
+                Trucks = Math.Max(0, trucks),
+                BorderDir = ((borderDir % 4) + 4) % 4,
+                CargoResource = cargoResource
+            };
+            return true;
+        }
+
+        public static string SerializeVisitJoin(string visitor, string host)
+        {
+            return $"VISITJOIN|{Uri.EscapeDataString(visitor ?? string.Empty)}|{Uri.EscapeDataString(host ?? string.Empty)}";
+        }
+
+        public static bool TryParseVisitJoin(string line, out string visitor, out string host)
+        {
+            visitor = null;
+            host = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 3 || !string.Equals(parts[0], "VISITJOIN", StringComparison.Ordinal))
+                return false;
+
+            visitor = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty));
+            host = NormalizePlayerName(Uri.UnescapeDataString(parts[2] ?? string.Empty));
+            return true;
+        }
+
+        public static string SerializeVisitLeave(string visitor, string host)
+        {
+            return $"VISITLEAVE|{Uri.EscapeDataString(visitor ?? string.Empty)}|{Uri.EscapeDataString(host ?? string.Empty)}";
+        }
+
+        public static bool TryParseVisitLeave(string line, out string visitor, out string host)
+        {
+            visitor = null;
+            host = null;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 3 || !string.Equals(parts[0], "VISITLEAVE", StringComparison.Ordinal))
+                return false;
+
+            visitor = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty));
+            host = NormalizePlayerName(Uri.UnescapeDataString(parts[2] ?? string.Empty));
+            return true;
+        }
+
+        public static string SerializeCamSync(CameraSyncMessage msg)
+        {
+            return $"CAMSYNC|{Uri.EscapeDataString(msg.HostPlayer ?? string.Empty)}|{F(msg.PivotX)}|{F(msg.PivotY)}|{F(msg.PivotZ)}|{F(msg.PosX)}|{F(msg.PosY)}|{F(msg.PosZ)}|{F(msg.AngleX)}|{F(msg.AngleY)}|{F(msg.Zoom)}|{(msg.IsPaused ? 1 : 0)}|{msg.SimSpeed}";
+        }
+
+        public static bool TryParseCamSync(string line, out CameraSyncMessage msg)
+        {
+            msg = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 13 || !string.Equals(parts[0], "CAMSYNC", StringComparison.Ordinal))
+                return false;
+
+            if (!TryF(parts[2], out var px) || !TryF(parts[3], out var py) || !TryF(parts[4], out var pz) ||
+                !TryF(parts[5], out var cx) || !TryF(parts[6], out var cy) || !TryF(parts[7], out var cz) ||
+                !TryF(parts[8], out var ax) || !TryF(parts[9], out var ay) || !TryF(parts[10], out var zoom) ||
+                !int.TryParse(parts[11], out var pausedFlag) ||
+                !int.TryParse(parts[12], out var speed))
+                return false;
+
+            msg = new CameraSyncMessage
+            {
+                HostPlayer = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                PivotX = px,
+                PivotY = py,
+                PivotZ = pz,
+                PosX = cx,
+                PosY = cy,
+                PosZ = cz,
+                AngleX = ax,
+                AngleY = ay,
+                Zoom = zoom,
+                IsPaused = pausedFlag != 0,
+                SimSpeed = Math.Max(0, speed)
+            };
+            return true;
+        }
+
+        public static string SerializeWorldObjectAdd(WorldObjectAddMessage msg)
+        {
+            return $"WORLDOBJ|{Uri.EscapeDataString(msg.HostPlayer ?? string.Empty)}|{Uri.EscapeDataString(msg.PrefabType ?? string.Empty)}|{Uri.EscapeDataString(msg.PrefabName ?? string.Empty)}|{F(msg.PosX)}|{F(msg.PosY)}|{F(msg.PosZ)}|{F(msg.RotX)}|{F(msg.RotY)}|{F(msg.RotZ)}|{F(msg.RotW)}|{F(msg.Elevation)}";
+        }
+
+        public static bool TryParseWorldObjectAdd(string line, out WorldObjectAddMessage msg)
+        {
+            msg = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 12 || !string.Equals(parts[0], "WORLDOBJ", StringComparison.Ordinal))
+                return false;
+
+            if (!TryF(parts[4], out var px) || !TryF(parts[5], out var py) || !TryF(parts[6], out var pz) ||
+                !TryF(parts[7], out var rx) || !TryF(parts[8], out var ry) || !TryF(parts[9], out var rz) || !TryF(parts[10], out var rw) ||
+                !TryF(parts[11], out var elev))
+                return false;
+
+            msg = new WorldObjectAddMessage
+            {
+                HostPlayer = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                PrefabType = Uri.UnescapeDataString(parts[2] ?? string.Empty),
+                PrefabName = Uri.UnescapeDataString(parts[3] ?? string.Empty),
+                PosX = px,
+                PosY = py,
+                PosZ = pz,
+                RotX = rx,
+                RotY = ry,
+                RotZ = rz,
+                RotW = rw,
+                Elevation = elev
+            };
+            return !string.IsNullOrWhiteSpace(msg.PrefabName);
+        }
+
+        public static string SerializeWorldNetAdd(WorldNetAddMessage msg)
+        {
+            return $"WORLDNET|{Uri.EscapeDataString(msg.HostPlayer ?? string.Empty)}|{Uri.EscapeDataString(msg.PrefabType ?? string.Empty)}|{Uri.EscapeDataString(msg.PrefabName ?? string.Empty)}|{F(msg.Ax)}|{F(msg.Ay)}|{F(msg.Az)}|{F(msg.Bx)}|{F(msg.By)}|{F(msg.Bz)}|{F(msg.Cx)}|{F(msg.Cy)}|{F(msg.Cz)}|{F(msg.Dx)}|{F(msg.Dy)}|{F(msg.Dz)}|{F(msg.Elev0)}|{F(msg.Elev1)}";
+        }
+
+        public static bool TryParseWorldNetAdd(string line, out WorldNetAddMessage msg)
+        {
+            msg = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 18 || !string.Equals(parts[0], "WORLDNET", StringComparison.Ordinal))
+                return false;
+
+            if (!TryF(parts[4], out var ax) || !TryF(parts[5], out var ay) || !TryF(parts[6], out var az) ||
+                !TryF(parts[7], out var bx) || !TryF(parts[8], out var by) || !TryF(parts[9], out var bz) ||
+                !TryF(parts[10], out var cx) || !TryF(parts[11], out var cy) || !TryF(parts[12], out var cz) ||
+                !TryF(parts[13], out var dx) || !TryF(parts[14], out var dy) || !TryF(parts[15], out var dz) ||
+                !TryF(parts[16], out var e0) || !TryF(parts[17], out var e1))
+                return false;
+
+            msg = new WorldNetAddMessage
+            {
+                HostPlayer = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                PrefabType = Uri.UnescapeDataString(parts[2] ?? string.Empty),
+                PrefabName = Uri.UnescapeDataString(parts[3] ?? string.Empty),
+                Ax = ax, Ay = ay, Az = az,
+                Bx = bx, By = by, Bz = bz,
+                Cx = cx, Cy = cy, Cz = cz,
+                Dx = dx, Dy = dy, Dz = dz,
+                Elev0 = e0,
+                Elev1 = e1
+            };
+            return !string.IsNullOrWhiteSpace(msg.PrefabName);
+        }
+
+        public static string SerializeWorldEntityDelete(WorldEntityDeleteMessage msg)
+        {
+            return $"WORLDDEL|{Uri.EscapeDataString(msg.HostPlayer ?? string.Empty)}|{Uri.EscapeDataString(msg.Kind ?? "O")}|{Uri.EscapeDataString(msg.PrefabName ?? string.Empty)}|{F(msg.X)}|{F(msg.Y)}|{F(msg.Z)}";
+        }
+
+        public static bool TryParseWorldEntityDelete(string line, out WorldEntityDeleteMessage msg)
+        {
+            msg = default;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var parts = line.Split('|');
+            if (parts.Length != 7 || !string.Equals(parts[0], "WORLDDEL", StringComparison.Ordinal))
+                return false;
+
+            if (!TryF(parts[4], out var x) || !TryF(parts[5], out var y) || !TryF(parts[6], out var z))
+                return false;
+
+            msg = new WorldEntityDeleteMessage
+            {
+                HostPlayer = NormalizePlayerName(Uri.UnescapeDataString(parts[1] ?? string.Empty)),
+                Kind = Uri.UnescapeDataString(parts[2] ?? "O"),
+                PrefabName = Uri.UnescapeDataString(parts[3] ?? string.Empty),
+                X = x,
+                Y = y,
+                Z = z
+            };
+            return true;
         }
     }
 }

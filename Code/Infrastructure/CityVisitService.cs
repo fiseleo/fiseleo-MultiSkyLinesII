@@ -18,16 +18,37 @@ namespace MultiSkyLineII
     {
         public const long MaxVisitSaveBytes = 64L * 1024L * 1024L;
         public const int VisitChunkBytes = 48 * 1024;
+        public const string ReturnBackupSaveName = "MS2_ReturnBackup";
+
+        private static RenderTexture _cachedRt;
+        private static Texture2D _cachedTex;
+        private static int _cachedW;
+        private static int _cachedH;
+
+        public static void DisposeCaptureResources()
+        {
+            if (_cachedRt != null)
+            {
+                _cachedRt.Release();
+                UnityEngine.Object.Destroy(_cachedRt);
+                _cachedRt = null;
+            }
+            if (_cachedTex != null)
+            {
+                UnityEngine.Object.Destroy(_cachedTex);
+                _cachedTex = null;
+            }
+            _cachedW = 0;
+            _cachedH = 0;
+        }
 
         public static bool TryCaptureCameraJpegBase64(out string base64Jpeg, out string error, int width = 640, int height = 360, int quality = 65)
         {
             base64Jpeg = null;
             error = null;
 
-            RenderTexture rt = null;
             RenderTexture prevActive = null;
             RenderTexture prevTarget = null;
-            Texture2D tex = null;
             Camera cam = null;
 
             try
@@ -39,19 +60,25 @@ namespace MultiSkyLineII
                     return false;
                 }
 
-                rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
-                tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+                if (_cachedRt == null || _cachedTex == null || _cachedW != width || _cachedH != height)
+                {
+                    DisposeCaptureResources();
+                    _cachedRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
+                    _cachedTex = new Texture2D(width, height, TextureFormat.RGB24, false);
+                    _cachedW = width;
+                    _cachedH = height;
+                }
 
                 prevTarget = cam.targetTexture;
                 prevActive = RenderTexture.active;
 
-                cam.targetTexture = rt;
+                cam.targetTexture = _cachedRt;
                 cam.Render();
-                RenderTexture.active = rt;
-                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                tex.Apply();
+                RenderTexture.active = _cachedRt;
+                _cachedTex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                _cachedTex.Apply();
 
-                var jpg = ImageConversion.EncodeToJPG(tex, quality);
+                var jpg = ImageConversion.EncodeToJPG(_cachedTex, quality);
                 if (jpg == null || jpg.Length == 0)
                 {
                     error = "JPEG encoding failed.";
@@ -74,16 +101,50 @@ namespace MultiSkyLineII
                     cam.targetTexture = prevTarget;
                 }
                 RenderTexture.active = prevActive;
-                if (rt != null)
-                {
-                    rt.Release();
-                    UnityEngine.Object.Destroy(rt);
-                }
-                if (tex != null)
-                {
-                    UnityEngine.Object.Destroy(tex);
-                }
             }
+        }
+
+        public static async Task<(bool Ok, string Error)> BackupCurrentCityBeforeVisitAsync()
+        {
+            try
+            {
+                if (GameManager.instance == null || GameManager.instance.gameMode != GameMode.Game)
+                {
+                    return (false, "Not currently inside a city.");
+                }
+
+                var world = World.DefaultGameObjectInjectionWorld;
+                var menuUi = world?.GetExistingSystemManaged<MenuUISystem>();
+                if (menuUi == null)
+                {
+                    return (false, "MenuUISystem unavailable.");
+                }
+
+                var saveInfo = menuUi.GetSaveInfo(false);
+                if (saveInfo == null)
+                {
+                    return (false, "Could not build backup save metadata.");
+                }
+
+                var db = AssetDatabase.user;
+                if (db == null)
+                {
+                    return (false, "User AssetDatabase unavailable.");
+                }
+
+                var ok = await GameManager.instance.Save(ReturnBackupSaveName, saveInfo, db, (Texture)null);
+                return ok ? (true, null) : (false, "Backup save returned false.");
+            }
+            catch (Exception e)
+            {
+                ModDiagnostics.Warn($"Pre-visit backup failed: {e.Message}");
+                return (false, e.Message);
+            }
+        }
+
+        public static Task<(bool Ok, string Error)> TryReturnToOwnCityAsync()
+        {
+            return TryLoadVisitedCityAsync(ReturnBackupSaveName);
         }
 
         public static async Task<(byte[] Bytes, string Error)> ExportCurrentCitySaveAsync(string saveBaseName)

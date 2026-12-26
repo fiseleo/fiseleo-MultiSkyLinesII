@@ -23,6 +23,8 @@ namespace MultiSkyLineII
         public bool HasElectricityOutsideConnection;
         public bool HasWaterOutsideConnection;
         public bool HasSewageOutsideConnection;
+        public bool HasRoadOutsideConnection;
+        public int RoadOutsideConnectionCount;
         public bool IsPaused;
         public int SimulationSpeed;
         public string SimulationDateText;

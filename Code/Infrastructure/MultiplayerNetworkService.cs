@@ -70,10 +70,19 @@ namespace MultiSkyLineII
         private readonly List<ChatEntry> _chatMessages = new List<ChatEntry>();
         private readonly Dictionary<string, IncomingVisitTransfer> _incomingVisits = new Dictionary<string, IncomingVisitTransfer>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _visitRelayTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _activeVisitors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<string>> _hostRelayVisitorsByTarget = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         private volatile bool _clientConnected;
         private bool _visitExportInProgress;
         private string _roomPassword = string.Empty;
         private bool _allowCityVisits = true;
+        private bool _roadBridgeEnabled = true;
+        private bool _isVisitingRemoteCity;
+        private string _visitingHostPlayer = string.Empty;
+        private bool _hasReturnBackup;
+        private MultiplayerResourceState? _preVisitOwnState;
+        private string _liveStreamTargetPlayer = string.Empty;
+        private DateTime _nextLiveStreamRequestUtc = DateTime.MinValue;
         private SnapshotView _latestSnapshot = new SnapshotView();
         private int _snapshotSeq;
         private string _visitStatusText = string.Empty;
@@ -135,6 +144,139 @@ namespace MultiSkyLineII
         public int VisitProgressPercent { get { lock (_sync) return _visitProgressPercent; } }
         public string ReadyVisitSaveName { get { lock (_sync) return _readyVisitSaveName; } }
         public string ReadyVisitPlayerName { get { lock (_sync) return _readyVisitPlayerName; } }
+        public bool IsRoadBridgeEnabled { get { lock (_sync) return _roadBridgeEnabled; } }
+        public bool IsLiveStreaming { get { lock (_sync) return !string.IsNullOrEmpty(_liveStreamTargetPlayer); } }
+        public string LiveStreamTargetPlayer { get { lock (_sync) return _liveStreamTargetPlayer; } }
+        public bool IsVisitingRemoteCity { get { lock (_sync) return _isVisitingRemoteCity; } }
+        public string VisitingHostPlayer { get { lock (_sync) return _visitingHostPlayer; } }
+        public bool HasReturnBackup { get { lock (_sync) return _hasReturnBackup; } }
+
+        public void ToggleRoadBridge()
+        {
+            bool next;
+            lock (_sync)
+            {
+                _roadBridgeEnabled = !_roadBridgeEnabled;
+                next = _roadBridgeEnabled;
+            }
+            CrossCityRoadBridgeSystem.BridgeEnabled = next;
+            _remoteNotices.Enqueue(next ? "Cross-city road bridge enabled." : "Cross-city road bridge paused.");
+            AddDebugLog($"Road bridge toggled -> {next}");
+        }
+
+        public void SendTestRoadConvoy()
+        {
+            if (!CrossCityRoadBridgeSystem.BridgeEnabled)
+            {
+                _remoteNotices.Enqueue("Enable the cross-city road bridge first.");
+                return;
+            }
+            if (!CrossCityRoadBridgeSystem.HasRoadBorder)
+            {
+                _remoteNotices.Enqueue("No highway outside connection detected in this city.");
+                return;
+            }
+            if (!CrossCityRoadBridgeSystem.HasActiveRoadPartners)
+            {
+                _remoteNotices.Enqueue("No connected partner city has a highway outside connection.");
+                return;
+            }
+            CrossCityRoadBridgeSystem.RequestTestConvoy();
+            _remoteNotices.Enqueue("Dispatched test convoy across border highways!");
+            AddDebugLog("Test road convoy requested.");
+        }
+
+        public void ToggleLiveStream(string targetPlayer)
+        {
+            if (string.IsNullOrWhiteSpace(targetPlayer))
+            {
+                lock (_sync)
+                {
+                    _liveStreamTargetPlayer = string.Empty;
+                }
+                return;
+            }
+
+            var normalized = NormalizePlayerName(targetPlayer);
+            bool started;
+            lock (_sync)
+            {
+                if (string.Equals(_liveStreamTargetPlayer, normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    _liveStreamTargetPlayer = string.Empty;
+                    started = false;
+                }
+                else
+                {
+                    _liveStreamTargetPlayer = normalized;
+                    _nextLiveStreamRequestUtc = DateTime.MinValue;
+                    started = true;
+                }
+            }
+            AddDebugLog(started ? $"Live stream started for {normalized}." : "Live stream stopped.");
+            _remoteNotices.Enqueue(started ? $"Live stream enabled for {normalized}." : "Live stream stopped.");
+        }
+
+        public void BeginLiveVisitMode(string hostPlayer, bool hasBackup)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            var target = NormalizePlayerName(hostPlayer);
+            lock (_sync)
+            {
+                if (!_isVisitingRemoteCity && _hasMainThreadLocalState)
+                {
+                    _preVisitOwnState = _latestMainThreadLocalState;
+                }
+                _isVisitingRemoteCity = true;
+                _visitingHostPlayer = target;
+                _hasReturnBackup = hasBackup;
+                _liveStreamTargetPlayer = string.Empty;
+                _visitStatusText = string.Empty;
+                _visitProgressPercent = 0;
+            }
+            RealTimeCityVisitSystem.ResetSession();
+            RealTimeCityVisitSystem.IsVisitingRemoteCity = true;
+            RealTimeCityVisitSystem.VisitingHostPlayer = target;
+            RealTimeCityVisitSystem.LocalPlayerName = localName;
+
+            var joinMsg = MultiplayerProtocolCodec.SerializeVisitJoin(localName, target);
+            RouteOrHandle(target, joinMsg, () => HandleVisitJoinMessage(localName, target));
+            AddDebugLog($"Entered real-time 3D visit mode for {target} (backup={hasBackup}).");
+        }
+
+        public void EndLiveVisitMode()
+        {
+            string localName;
+            string hostTarget;
+            lock (_sync)
+            {
+                localName = _preVisitOwnState.HasValue
+                    ? NormalizePlayerName(_preVisitOwnState.Value.Name)
+                    : NormalizePlayerName(GetLocalState().Name);
+                hostTarget = _visitingHostPlayer;
+                _isVisitingRemoteCity = false;
+                _visitingHostPlayer = string.Empty;
+                _hasReturnBackup = false;
+                _preVisitOwnState = null;
+            }
+            RealTimeCityVisitSystem.ResetSession();
+            if (!string.IsNullOrWhiteSpace(hostTarget))
+            {
+                var leaveMsg = MultiplayerProtocolCodec.SerializeVisitLeave(localName, hostTarget);
+                RouteOrHandle(hostTarget, leaveMsg, () => HandleVisitLeaveMessage(localName, hostTarget));
+                AddDebugLog($"Left real-time 3D visit mode for {hostTarget}.");
+            }
+        }
+
+        public void ToggleFollowHostCamera()
+        {
+            RealTimeVisitOverlaySystem.FollowHostCamera = !RealTimeVisitOverlaySystem.FollowHostCamera;
+        }
+
+        public void RequestJumpToHostCamera()
+        {
+            RealTimeVisitOverlaySystem.JumpToHostRequested = true;
+        }
 
         public SnapshotView GetLatestSnapshot()
         {
@@ -155,6 +297,7 @@ namespace MultiSkyLineII
             lock (_sync)
             {
                 _latestSnapshot = new SnapshotView();
+                _liveStreamTargetPlayer = string.Empty;
             }
         }
 
@@ -404,6 +547,8 @@ namespace MultiSkyLineII
             _configuredPort = settings.Port;
             _roomPassword = settings.RoomPassword ?? string.Empty;
             _allowCityVisits = settings.AllowCityVisits;
+            _roadBridgeEnabled = settings.RoadBridgeEnabled;
+            CrossCityRoadBridgeSystem.BridgeEnabled = _roadBridgeEnabled;
 
             if (!settings.HostMode &&
                 (string.Equals(settings.ServerAddress, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
@@ -507,7 +652,14 @@ namespace MultiSkyLineII
                 _chatMessages.Clear();
                 _incomingVisits.Clear();
                 _visitRelayTargets.Clear();
+                _activeVisitors.Clear();
+                _hostRelayVisitorsByTarget.Clear();
                 _latestSnapshot = new SnapshotView();
+                _liveStreamTargetPlayer = string.Empty;
+                _isVisitingRemoteCity = false;
+                _visitingHostPlayer = string.Empty;
+                _hasReturnBackup = false;
+                _preVisitOwnState = null;
                 _visitStatusText = string.Empty;
                 _visitProgressPercent = 0;
                 _readyVisitSaveName = string.Empty;
@@ -523,6 +675,8 @@ namespace MultiSkyLineII
                 while (_pendingLocalSnapCaptures.TryDequeue(out _)) { }
                 while (_pendingLocalVisitExports.TryDequeue(out _)) { }
                 MultiplayerUtilityTransferSystem.ResetTargets();
+                CrossCityRoadBridgeSystem.ResetSessionStats();
+                RealTimeCityVisitSystem.ResetSession();
                 IsHost = false;
                 AddDebugLog("Network stopped.");
             }
@@ -869,6 +1023,34 @@ namespace MultiSkyLineII
                             {
                                 HandleVisitErrorMessage(visitErrFrom, visitErrTo, visitErrReason);
                             }
+                            else if (MultiplayerProtocolCodec.TryParseRoadFlow(line, out var roadFlow))
+                            {
+                                HandleRoadFlowMessage(roadFlow, hostSession);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitJoin(line, out var joinVisitor, out var joinHost))
+                            {
+                                HandleVisitJoinMessage(joinVisitor, joinHost);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseVisitLeave(line, out var leaveVisitor, out var leaveHost))
+                            {
+                                HandleVisitLeaveMessage(leaveVisitor, leaveHost);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseCamSync(line, out var camSync))
+                            {
+                                HandleCamSyncMessage(camSync);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseWorldObjectAdd(line, out var worldObj))
+                            {
+                                HandleWorldObjectAddMessage(worldObj);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseWorldNetAdd(line, out var worldNet))
+                            {
+                                HandleWorldNetAddMessage(worldNet);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseWorldEntityDelete(line, out var worldDel))
+                            {
+                                HandleWorldEntityDeleteMessage(worldDel);
+                            }
                             else if (IsHost && TryParseContractRequest(line, out var proposal))
                             {
                                 AddDebugLog($"RX CONTRACTREQ seller={proposal.SellerPlayer} buyer={(string.IsNullOrWhiteSpace(proposal.BuyerPlayer) ? "ANY" : proposal.BuyerPlayer)} units={proposal.UnitsPerTick}");
@@ -1072,6 +1254,13 @@ namespace MultiSkyLineII
                             if (!stillConnected)
                             {
                                 _remoteStates.Remove(remoteName);
+                                _activeVisitors.Remove(remoteName);
+                                _hostRelayVisitorsByTarget.Remove(remoteName);
+                                foreach (var kvp in _hostRelayVisitorsByTarget)
+                                {
+                                    kvp.Value.Remove(remoteName);
+                                }
+                                RealTimeCityVisitSystem.HasActiveVisitors = _activeVisitors.Count > 0;
                             }
                         }
                     }
@@ -1116,8 +1305,38 @@ namespace MultiSkyLineII
 
         public void CaptureLocalStateOnMainThread()
         {
+            bool isVisiting;
+            MultiplayerResourceState? frozenOwnState;
+            lock (_sync)
+            {
+                isVisiting = _isVisitingRemoteCity;
+                frozenOwnState = _preVisitOwnState;
+            }
+
+            if (isVisiting && frozenOwnState.HasValue)
+            {
+                var ownName = NormalizePlayerName(frozenOwnState.Value.Name);
+                lock (_sync)
+                {
+                    if (IsHost)
+                    {
+                        ApplyContractSettlementsIfDue(DateTime.UtcNow);
+                    }
+                    _latestMainThreadLocalState = frozenOwnState.Value;
+                    _hasMainThreadLocalState = true;
+                }
+                RealTimeCityVisitSystem.LocalPlayerName = ownName;
+                CrossCityRoadBridgeSystem.LocalPlayerName = ownName;
+                ProcessPendingCityVisitRequestsOnMainThread(ownName);
+                ProcessLiveStreamAndSyncQueuesOnMainThread(ownName);
+                return;
+            }
+
             var stateBeforeApply = _localStateProvider();
             var localPlayerName = NormalizePlayerName(stateBeforeApply.Name);
+            CrossCityRoadBridgeSystem.LocalPlayerName = localPlayerName;
+            RealTimeCityVisitSystem.LocalPlayerName = localPlayerName;
+
             var pendingDelta = 0;
             var targetElectricityCapacityDelta = 0;
             var targetWaterCapacityDelta = 0;
@@ -1160,6 +1379,7 @@ namespace MultiSkyLineII
                 targetGarbageCapacityDelta);
 
             ProcessPendingCityVisitRequestsOnMainThread(localPlayerName);
+            ProcessLiveStreamAndSyncQueuesOnMainThread(localPlayerName);
 
             var state = _localStateProvider();
             lock (_sync)
@@ -1743,6 +1963,7 @@ namespace MultiSkyLineII
                 lock (_sync)
                 {
                     _snapshotSeq++;
+                    var isStreaming = !string.IsNullOrEmpty(_liveStreamTargetPlayer);
                     _latestSnapshot = new SnapshotView
                     {
                         Seq = _snapshotSeq,
@@ -1750,8 +1971,11 @@ namespace MultiSkyLineII
                         Time = DateTime.Now.ToString("HH:mm:ss"),
                         Base64Jpeg = base64Jpeg
                     };
+                    if (!isStreaming)
+                    {
+                        _remoteNotices.Enqueue($"Snapshot received from {from}.");
+                    }
                 }
-                _remoteNotices.Enqueue($"Snapshot received from {from}.");
                 return;
             }
             if (IsHost)
@@ -2033,6 +2257,301 @@ namespace MultiSkyLineII
             finally
             {
                 _visitExportInProgress = false;
+            }
+        }
+
+        private void HandleRoadFlowMessage(MultiplayerProtocolCodec.RoadFlowMessage msg, HostClientSession sourceSession)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (IsHost)
+            {
+                var serialized = MultiplayerProtocolCodec.SerializeRoadFlow(msg);
+                if (!string.IsNullOrWhiteSpace(msg.ToPlayer))
+                {
+                    if (string.Equals(msg.ToPlayer, localName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        CrossCityRoadBridgeSystem.EnqueueIncomingRoadFlow(msg);
+                    }
+                    else
+                    {
+                        RouteOrHandle(msg.ToPlayer, serialized, null);
+                    }
+                }
+                else
+                {
+                    if (!string.Equals(msg.FromPlayer, localName, StringComparison.OrdinalIgnoreCase) &&
+                        CrossCityRoadBridgeSystem.HasRoadBorder)
+                    {
+                        CrossCityRoadBridgeSystem.EnqueueIncomingRoadFlow(msg);
+                    }
+                    lock (_sync)
+                    {
+                        for (var i = 0; i < _hostSessions.Count; i++)
+                        {
+                            var s = _hostSessions[i];
+                            if (!s.IsAuthenticated || ReferenceEquals(s, sourceSession))
+                                continue;
+                            if (!string.IsNullOrEmpty(s.RemotePlayerName) &&
+                                string.Equals(s.RemotePlayerName, msg.FromPlayer, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            s.Outbound.Enqueue(serialized);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (!string.Equals(msg.FromPlayer, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                CrossCityRoadBridgeSystem.EnqueueIncomingRoadFlow(msg);
+            }
+        }
+
+        private void HandleVisitJoinMessage(string visitor, string host)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(host, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_sync)
+                {
+                    _activeVisitors.Add(visitor);
+                    RealTimeCityVisitSystem.HasActiveVisitors = _activeVisitors.Count > 0;
+                }
+                AddDebugLog($"Live visitor joined: {visitor}");
+                if (IsHost)
+                {
+                    AppendAndBroadcastChat("System", $"{visitor} joined live 3D visit of {localName}.", isSystem: true);
+                }
+                _remoteNotices.Enqueue($"{visitor} is now visiting your city live!");
+                return;
+            }
+
+            if (IsHost)
+            {
+                lock (_sync)
+                {
+                    if (!_hostRelayVisitorsByTarget.TryGetValue(host, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        _hostRelayVisitorsByTarget[host] = set;
+                    }
+                    set.Add(visitor);
+                }
+                RouteOrHandle(host, MultiplayerProtocolCodec.SerializeVisitJoin(visitor, host), null);
+            }
+        }
+
+        private void HandleVisitLeaveMessage(string visitor, string host)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(host, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_sync)
+                {
+                    _activeVisitors.Remove(visitor);
+                    RealTimeCityVisitSystem.HasActiveVisitors = _activeVisitors.Count > 0;
+                }
+                AddDebugLog($"Live visitor left: {visitor}");
+                return;
+            }
+
+            if (IsHost)
+            {
+                lock (_sync)
+                {
+                    if (_hostRelayVisitorsByTarget.TryGetValue(host, out var set))
+                    {
+                        set.Remove(visitor);
+                        if (set.Count == 0)
+                            _hostRelayVisitorsByTarget.Remove(host);
+                    }
+                }
+                RouteOrHandle(host, MultiplayerProtocolCodec.SerializeVisitLeave(visitor, host), null);
+            }
+        }
+
+        private void RelayLiveVisitLineFromHost(string hostPlayer, string line)
+        {
+            if (!IsHost || string.IsNullOrWhiteSpace(hostPlayer))
+                return;
+
+            List<string> targets = null;
+            lock (_sync)
+            {
+                if (_hostRelayVisitorsByTarget.TryGetValue(hostPlayer, out var set) && set.Count > 0)
+                {
+                    targets = set.ToList();
+                }
+            }
+            if (targets == null)
+                return;
+
+            for (var i = 0; i < targets.Count; i++)
+            {
+                RouteOrHandle(targets[i], line, null);
+            }
+        }
+
+        private void HandleCamSyncMessage(MultiplayerProtocolCodec.CameraSyncMessage msg)
+        {
+            bool visitingThis;
+            lock (_sync)
+            {
+                visitingThis = _isVisitingRemoteCity &&
+                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+            }
+            if (visitingThis)
+            {
+                RealTimeCityVisitSystem.EnqueueIncomingCamera(msg);
+                return;
+            }
+            if (IsHost)
+            {
+                RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeCamSync(msg));
+            }
+        }
+
+        private void HandleWorldObjectAddMessage(MultiplayerProtocolCodec.WorldObjectAddMessage msg)
+        {
+            bool visitingThis;
+            lock (_sync)
+            {
+                visitingThis = _isVisitingRemoteCity &&
+                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+            }
+            if (visitingThis)
+            {
+                RealTimeCityVisitSystem.EnqueueIncomingObjectAdd(msg);
+                return;
+            }
+            if (IsHost)
+            {
+                RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeWorldObjectAdd(msg));
+            }
+        }
+
+        private void HandleWorldNetAddMessage(MultiplayerProtocolCodec.WorldNetAddMessage msg)
+        {
+            bool visitingThis;
+            lock (_sync)
+            {
+                visitingThis = _isVisitingRemoteCity &&
+                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+            }
+            if (visitingThis)
+            {
+                RealTimeCityVisitSystem.EnqueueIncomingNetAdd(msg);
+                return;
+            }
+            if (IsHost)
+            {
+                RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeWorldNetAdd(msg));
+            }
+        }
+
+        private void HandleWorldEntityDeleteMessage(MultiplayerProtocolCodec.WorldEntityDeleteMessage msg)
+        {
+            bool visitingThis;
+            lock (_sync)
+            {
+                visitingThis = _isVisitingRemoteCity &&
+                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+            }
+            if (visitingThis)
+            {
+                RealTimeCityVisitSystem.EnqueueIncomingDelete(msg);
+                return;
+            }
+            if (IsHost)
+            {
+                RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeWorldEntityDelete(msg));
+            }
+        }
+
+        private void BroadcastToActiveVisitors(string serialized)
+        {
+            List<string> visitors;
+            lock (_sync)
+            {
+                if (_activeVisitors.Count == 0)
+                    return;
+                visitors = _activeVisitors.ToList();
+            }
+            for (var i = 0; i < visitors.Count; i++)
+            {
+                RouteOrHandle(visitors[i], serialized, null);
+            }
+        }
+
+        private void ProcessLiveStreamAndSyncQueuesOnMainThread(string localPlayerName)
+        {
+            // 1. Update road bridge partners from connected states
+            var roadPartners = new List<string>();
+            lock (_sync)
+            {
+                foreach (var kvp in _remoteStates)
+                {
+                    if (!string.Equals(kvp.Key, localPlayerName, StringComparison.OrdinalIgnoreCase) &&
+                        kvp.Value.HasRoadOutsideConnection)
+                    {
+                        roadPartners.Add(kvp.Value.Name);
+                    }
+                }
+            }
+            CrossCityRoadBridgeSystem.HasActiveRoadPartners = roadPartners.Count > 0;
+            CrossCityRoadBridgeSystem.ActivePartnerSummary = roadPartners.Count > 0 ? string.Join(", ", roadPartners) : string.Empty;
+
+            // 2. Drain outgoing cross-city road flows
+            while (CrossCityRoadBridgeSystem.TryDequeueOutgoingRoadFlow(out var flow))
+            {
+                var line = MultiplayerProtocolCodec.SerializeRoadFlow(flow);
+                if (IsHost)
+                {
+                    lock (_sync)
+                    {
+                        BroadcastToAuthenticated(line);
+                    }
+                }
+                else
+                {
+                    _outboundMessages.Enqueue(line);
+                }
+            }
+
+            // 3. Drain outgoing real-time visit sync deltas to active visitors
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingCamera(out var cam))
+            {
+                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeCamSync(cam));
+            }
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingObjectAdd(out var obj))
+            {
+                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldObjectAdd(obj));
+            }
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingNetAdd(out var net))
+            {
+                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldNetAdd(net));
+            }
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingDelete(out var del))
+            {
+                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldEntityDelete(del));
+            }
+
+            // 4. Continuous live viewport streaming (SNAPREQ every 420ms)
+            string streamTarget = null;
+            var shouldRequestFrame = false;
+            lock (_sync)
+            {
+                if (!string.IsNullOrEmpty(_liveStreamTargetPlayer) && DateTime.UtcNow >= _nextLiveStreamRequestUtc)
+                {
+                    streamTarget = _liveStreamTargetPlayer;
+                    _nextLiveStreamRequestUtc = DateTime.UtcNow.AddMilliseconds(420);
+                    shouldRequestFrame = true;
+                }
+            }
+            if (shouldRequestFrame && !string.IsNullOrEmpty(streamTarget))
+            {
+                var msg = MultiplayerProtocolCodec.SerializeSnapRequest(localPlayerName, streamTarget);
+                RouteOrHandle(streamTarget, msg, () => _pendingLocalSnapCaptures.Enqueue((localPlayerName, streamTarget)));
             }
         }
 

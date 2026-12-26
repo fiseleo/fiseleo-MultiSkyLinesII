@@ -27,6 +27,9 @@
         <Reference Include="Colossal.AssetPipeline">
             <Private>false</Private>
         </Reference>
+        <Reference Include="Colossal.Mathematics">
+            <Private>false</Private>
+        </Reference>
         <Reference Include="Colossal.UI.Binding">
             <Private>false</Private>
         </Reference>

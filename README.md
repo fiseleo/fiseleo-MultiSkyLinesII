@@ -2,9 +2,9 @@
   <img src="Properties/Thumbnail.png" alt="MultiSkyLines II logo" />
 </p>
 
-# MS2 - MultiSkyLines II Continued (v1.50 · CS2 1.7)
+# MS2 - MultiSkyLines II Continued (v1.60 · CS2 1.7)
 
-A real-time multiplayer resource trading, chat, and city-visiting mod for **Cities: Skylines II 1.7.0f1** (Unity 2022.3.62f2, Entities 1.3.10).
+A real-time multiplayer resource trading, **cross-city road traffic**, chat, and **real-time 3D city visiting** mod for **Cities: Skylines II 1.7.0f1** (Unity 2022.3.62f2, Entities 1.3.10).
 
 - **Paradox Mods**: [MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)
 
@@ -12,18 +12,25 @@ A real-time multiplayer resource trading, chat, and city-visiting mod for **Citi
 
 ---
 
-## What's New in v1.50
+## What's New in v1.60
 
-- **Paradox Mods Localization Fix**: Loads `en-US`, `fr-FR`, and `zh-HANT` directly from the active Paradox Mods install directory (`.cache/Mods/pdx_mods/174115_*/Localization/`), fixing missing Traditional Chinese / French translations.
+- **Cross-City Road Bridge (`CrossCityRoadBridgeSystem` & `CrossCityRoadOverlaySystem`)**:
+  - Automatically detects highway outside connections in both cities and displays a **`Road (N)`** border indicator pill.
+  - Bridges real outgoing passenger cars and cargo trucks across borders (`ROADFLOW`) so vehicles drive out of one city and arrive at the partner city's highway outside connection.
+  - Labels connected highways (`MS2 Hwy <-> Partner`) and newly arrived cross-city vehicles (`MS2 <- City`).
+  - Adds a **Cross-City Road Link** HUD card with live **Sent / Arrived** counts, **Road Bridge ON/OFF**, **Send Test Convoy**, and emerald 3D portal rings when the HUD is open.
+  - Configurable via **Options → MS2 - Multiplayer → Cross-City Road Bridge**.
+- **Real-Time 3D City Visit & Live Stream (`RealTimeCityVisitSystem` & `RealTimeVisitOverlaySystem`)**:
+  - **Live Stream Mode** inside `View City` continuously streams a friend's live city viewport without leaving your own city (with reusable capture textures to avoid per-frame allocations).
+  - **Enter Live 3D Visit** auto-backs up your city (`MS2_ReturnBackup`), loads your friend's city, freezes your own city's stats for contracts while visiting, and streams **new buildings/objects**, **new roads**, **bulldozed entities**, **simulation speed**, and a glowing **3D Host Camera Beacon** in real time.
+  - Adds **Follow Host Camera**, **Jump to Host**, and one-click **Return to My City** controls.
+- **Protocol & Test Coverage**: Added backward-compatible `STATE`/`LIST` road border fields plus `ROADFLOW`, `VISITJOIN`/`VISITLEAVE`, `CAMSYNC`, `WORLDOBJ`, `WORLDNET`, and `WORLDDEL` codec tests and UI regression checks.
+
+### Earlier Highlights (v1.50)
+- **Paradox Mods Localization Fix**: Loads `en-US`, `fr-FR`, and `zh-HANT` directly from the active Paradox Mods install directory (`.cache/Mods/pdx_mods/174115_*/Localization/`).
 - **Performance Fix**: Removed periodic assembly-scanning garbage reflection fallback that caused 150–230ms frame hitches.
 - **Garbage / Waste Processing Contracts**: All 4 city utilities are now tradable (`Electricity`, `Fresh Water`, `Sewage`, and `Garbage`).
-- **Room Password Protection (`AUTH`)**: Optional password setting required for clients to join a hosted room.
-- **Host LAN IP & One-Click Copy**: Displays the host's active IPv4 address + port in the HUD with a **Copy IP** button.
-- **In-Game Chat Tab**: Real-time player chat and trade/system event feed inside the HUD.
-- **Live City Snapshots & 3D City Visits**:
-  - **View City**: Requests a live JPEG camera snapshot from another connected player right inside the HUD.
-  - **Visit 3D City**: Downloads a chunked `.cok` save snapshot of a friend's city and lets you load it with one click (save your own city first!). Controlled by the **Allow City Snapshots & Visits** option.
-- **Store Screenshots**: Added real in-game HUD and settings screenshots to Paradox Mods.
+- **Room Password Protection (`AUTH`)**, **Host LAN IP & One-Click Copy**, **In-Game Chat Tab**, **City Snapshots & 3D Visits**, and store screenshots.
 
 ### Earlier Highlights (v1.48)
 - Fixed CS2 1.7 UI module banner (`Cities: Skylines II UI Module`) and `hasCSS` export so `MultiSkyLinesII.mjs` mounts cleanly.
@@ -37,10 +44,11 @@ A real-time multiplayer resource trading, chat, and city-visiting mod for **Citi
 
 1. Subscribe to **[MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)** on Paradox Mods.
    > **Note:** Do **not** subscribe to the outdated `#135482` release or run a duplicate local copy in `Mods\MultiSkyLinesII` at the same time.
-2. Launch Cities: Skylines II, open **Options → MS2 - Multiplayer**, enable networking, choose **Host** or **Client**, set your player name, and optionally configure a **Room Password**, **Allow City Snapshots & Visits**, and language (**English / Français / 繁體中文**).
+2. Launch Cities: Skylines II, open **Options → MS2 - Multiplayer**, enable networking, choose **Host** or **Client**, set your player name, and optionally configure a **Room Password**, **Cross-City Road Bridge**, **Allow City Snapshots & Visits**, and language (**English / Français / 繁體中文**).
 3. Keep TCP port `25565` open for remote clients (Hosts can click **Copy IP** directly in the HUD).
 4. Load a city and press **`F8`** or click the top-right **`MS2`** button.
-5. **Tip:** Always save your own city before clicking **Load Visited City**.
+5. For **Cross-City Road Bridge**, ensure both cities have at least one highway outside connection.
+6. For **Real-Time 3D Visit**, click **Visit 3D City** on a connected player; once downloaded, click **Enter Live 3D Visit**. Your city is auto-backed up so you can click **Return to My City** anytime.
 
 ---
 
@@ -80,4 +88,4 @@ npm test --prefix UI
 
 ## Credits
 - Original mod and repository: [apavarino/MultiSkyLinesII](https://github.com/apavarino/MultiSkyLinesII) by **E3GE**.
-- CS2 1.7 continuation and v1.48–v1.50 features: [fiseleo/fiseleo-MultiSkyLinesII](https://github.com/fiseleo/fiseleo-MultiSkyLinesII).
+- CS2 1.7 continuation and v1.48–v1.60 features: [fiseleo/fiseleo-MultiSkyLinesII](https://github.com/fiseleo/fiseleo-MultiSkyLinesII).

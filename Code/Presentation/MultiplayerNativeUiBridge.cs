@@ -18,6 +18,7 @@ namespace MultiSkyLineII
         private ValueBinding<bool> _visibleBinding;
         private ValueBinding<string> _payloadBinding;
         private bool _visible;
+        public static bool IsHudVisible { get; private set; }
         private bool _bindingsRegistered;
         private string _lastPayload = "{}";
         private string _uiMessage;
@@ -96,14 +97,16 @@ namespace MultiSkyLineII
                     _networkService.CaptureLocalStateOnMainThread();
                     captureSw.Stop();
                     LogPerf("CaptureLocalStateOnMainThread", captureSw.ElapsedMilliseconds, _visible ? "visible=1" : "visible=0", 10);
-                    _nextLocalStateCaptureUtc = now.AddMilliseconds(_visible ? 900 : 2200);
+                    var fastMode = _networkService.IsLiveStreaming || _networkService.IsVisitingRemoteCity;
+                    _nextLocalStateCaptureUtc = now.AddMilliseconds(fastMode ? 250 : (_visible ? 900 : 2200));
                 }
             }
 
             if (DateTime.UtcNow >= _nextPayloadRefreshUtc)
             {
                 PublishSnapshot(force: false);
-                _nextPayloadRefreshUtc = DateTime.UtcNow.AddMilliseconds(_visible ? 650 : 1400);
+                var fastUi = _networkService.IsLiveStreaming || _networkService.IsVisitingRemoteCity;
+                _nextPayloadRefreshUtc = DateTime.UtcNow.AddMilliseconds(fastUi ? 280 : (_visible ? 650 : 1400));
             }
 
             if (!_uiHandshakeReceived && !_uiHandshakeTimeoutLogged && DateTime.UtcNow >= _uiHandshakeDeadlineUtc)
@@ -160,6 +163,12 @@ namespace MultiSkyLineII
                 AddBinding(new TriggerBinding(Group, "clearSnapshot", ClearSnapshot));
                 AddBinding(new TriggerBinding<string>(Group, "requestVisit", RequestVisit));
                 AddBinding(new TriggerBinding(Group, "loadVisitedCity", LoadVisitedCity));
+                AddBinding(new TriggerBinding(Group, "toggleRoadBridge", ToggleRoadBridge));
+                AddBinding(new TriggerBinding(Group, "sendRoadConvoy", SendRoadConvoy));
+                AddBinding(new TriggerBinding<string>(Group, "toggleLiveStream", ToggleLiveStream));
+                AddBinding(new TriggerBinding(Group, "toggleFollowHost", ToggleFollowHost));
+                AddBinding(new TriggerBinding(Group, "jumpToHostCamera", JumpToHostCamera));
+                AddBinding(new TriggerBinding(Group, "returnToOwnCity", ReturnToOwnCity));
                 _bindingsRegistered = true;
                 ModDiagnostics.Write("NativeUiBridge bindings registered.");
                 _visibleBinding?.Update(_visible);
@@ -204,6 +213,7 @@ namespace MultiSkyLineII
             }
 
             _visible = next;
+            IsHudVisible = next;
             var bindingSw = Stopwatch.StartNew();
             _visibleBinding?.Update(_visible);
             bindingSw.Stop();
@@ -371,15 +381,77 @@ namespace MultiSkyLineII
                 return;
 
             var saveName = _networkService.ReadyVisitSaveName;
-            _ = LoadVisitedCityInternalAsync(saveName);
+            var readyPlayer = _networkService.ReadyVisitPlayerName;
+            _ = LoadVisitedCityInternalAsync(saveName, readyPlayer);
         }
 
-        private async System.Threading.Tasks.Task LoadVisitedCityInternalAsync(string saveName)
+        private async System.Threading.Tasks.Task LoadVisitedCityInternalAsync(string saveName, string readyPlayer)
         {
+            SetUiMessage("Backing up your city before visiting...");
+            PublishSnapshot(force: true);
+            var backup = await CityVisitService.BackupCurrentCityBeforeVisitAsync();
             var result = await CityVisitService.TryLoadVisitedCityAsync(saveName);
             if (!result.Ok)
             {
                 SetUiMessage(result.Error ?? "Failed to load visited city.");
+                PublishSnapshot(force: true);
+                return;
+            }
+
+            _networkService?.BeginLiveVisitMode(readyPlayer, backup.Ok);
+            SetUiMessage(backup.Ok
+                ? $"Live 3D visit started: {readyPlayer} (auto-backup saved)."
+                : $"Live 3D visit started: {readyPlayer}.");
+            PublishSnapshot(force: true);
+        }
+
+        private void ToggleRoadBridge()
+        {
+            _networkService?.ToggleRoadBridge();
+            PublishSnapshot(force: true);
+        }
+
+        private void SendRoadConvoy()
+        {
+            _networkService?.SendTestRoadConvoy();
+            PublishSnapshot(force: true);
+        }
+
+        private void ToggleLiveStream(string targetPlayer)
+        {
+            _networkService?.ToggleLiveStream(targetPlayer);
+            PublishSnapshot(force: true);
+        }
+
+        private void ToggleFollowHost()
+        {
+            _networkService?.ToggleFollowHostCamera();
+            PublishSnapshot(force: true);
+        }
+
+        private void JumpToHostCamera()
+        {
+            _networkService?.RequestJumpToHostCamera();
+            PublishSnapshot(force: true);
+        }
+
+        private void ReturnToOwnCity()
+        {
+            if (_networkService == null)
+                return;
+
+            _ = ReturnToOwnCityInternalAsync();
+        }
+
+        private async System.Threading.Tasks.Task ReturnToOwnCityInternalAsync()
+        {
+            _networkService?.EndLiveVisitMode();
+            SetUiMessage("Returning to your city...");
+            PublishSnapshot(force: true);
+            var res = await CityVisitService.TryReturnToOwnCityAsync();
+            if (!res.Ok)
+            {
+                SetUiMessage(res.Error ?? "Backup save not found. Load your city from the menu.");
                 PublishSnapshot(force: true);
             }
         }
@@ -559,7 +631,28 @@ namespace MultiSkyLineII
             AppendProp(sb, "seq", snap.Seq); sb.Append(',');
             AppendProp(sb, "player", snap.Player ?? string.Empty); sb.Append(',');
             AppendProp(sb, "time", snap.Time ?? string.Empty); sb.Append(',');
+            sb.Append("\"liveStreaming\":").Append(_networkService.IsLiveStreaming ? "true" : "false").Append(',');
             AppendProp(sb, "dataUrl", string.IsNullOrEmpty(snap.Base64Jpeg) ? string.Empty : "data:image/jpeg;base64," + snap.Base64Jpeg);
+            sb.Append("},");
+            sb.Append("\"roadBridge\":{");
+            sb.Append("\"enabled\":").Append(CrossCityRoadBridgeSystem.BridgeEnabled ? "true" : "false").Append(',');
+            sb.Append("\"hasBorder\":").Append(CrossCityRoadBridgeSystem.HasRoadBorder ? "true" : "false").Append(',');
+            AppendProp(sb, "borderCount", CrossCityRoadBridgeSystem.DetectedRoadBorderCount); sb.Append(',');
+            AppendProp(sb, "partners", CrossCityRoadBridgeSystem.ActivePartnerSummary ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "carsSent", CrossCityRoadBridgeSystem.TotalCarsSent); sb.Append(',');
+            AppendProp(sb, "trucksSent", CrossCityRoadBridgeSystem.TotalTrucksSent); sb.Append(',');
+            AppendProp(sb, "carsReceived", CrossCityRoadBridgeSystem.TotalCarsReceived); sb.Append(',');
+            AppendProp(sb, "trucksReceived", CrossCityRoadBridgeSystem.TotalTrucksReceived);
+            sb.Append("},");
+            sb.Append("\"liveVisit\":{");
+            sb.Append("\"active\":").Append(_networkService.IsVisitingRemoteCity ? "true" : "false").Append(',');
+            AppendProp(sb, "hostPlayer", _networkService.VisitingHostPlayer ?? string.Empty); sb.Append(',');
+            sb.Append("\"hasReturnBackup\":").Append(_networkService.HasReturnBackup ? "true" : "false").Append(',');
+            sb.Append("\"followHost\":").Append(RealTimeVisitOverlaySystem.FollowHostCamera ? "true" : "false").Append(',');
+            sb.Append("\"hasHostCamera\":").Append(RealTimeVisitOverlaySystem.HasHostCamera ? "true" : "false").Append(',');
+            AppendProp(sb, "objAdded", RealTimeCityVisitSystem.SyncedObjectsAdded); sb.Append(',');
+            AppendProp(sb, "netAdded", RealTimeCityVisitSystem.SyncedNetsAdded); sb.Append(',');
+            AppendProp(sb, "deleted", RealTimeCityVisitSystem.SyncedDeletions);
             sb.Append("},");
             sb.Append("\"visit\":{");
             AppendProp(sb, "status", _networkService.VisitStatusText ?? string.Empty); sb.Append(',');
@@ -595,6 +688,24 @@ namespace MultiSkyLineII
             AppendProp(sb, "visit_ready", L(locale, "ui.visit_ready", "City ready to visit:")); sb.Append(',');
             AppendProp(sb, "load_visited_city", L(locale, "ui.load_visited_city", "Load Visited City")); sb.Append(',');
             AppendProp(sb, "visit_save_warning", L(locale, "ui.visit_save_warning", "Tip: Save your own city first before loading a friend's city.")); sb.Append(',');
+            AppendProp(sb, "visit_backup_info", L(locale, "ui.visit_backup_info", "Auto-backs up your city and enables real-time live building, road, and camera sync.")); sb.Append(',');
+            AppendProp(sb, "enter_live_visit", L(locale, "ui.enter_live_visit", "Enter Live 3D Visit")); sb.Append(',');
+            AppendProp(sb, "border_road", L(locale, "ui.border_road", "Road")); sb.Append(',');
+            AppendProp(sb, "road_bridge_title", L(locale, "ui.road_bridge_title", "Cross-City Road Link")); sb.Append(',');
+            AppendProp(sb, "road_bridge_on", L(locale, "ui.road_bridge_on", "Road Bridge: ON")); sb.Append(',');
+            AppendProp(sb, "road_bridge_off", L(locale, "ui.road_bridge_off", "Road Bridge: OFF")); sb.Append(',');
+            AppendProp(sb, "road_convoy", L(locale, "ui.road_convoy", "Send Test Convoy")); sb.Append(',');
+            AppendProp(sb, "road_sent", L(locale, "ui.road_sent", "Sent")); sb.Append(',');
+            AppendProp(sb, "road_received", L(locale, "ui.road_received", "Arrived")); sb.Append(',');
+            AppendProp(sb, "road_no_partner", L(locale, "ui.road_no_partner", "Waiting for partner city with highway border...")); sb.Append(',');
+            AppendProp(sb, "live_stream_on", L(locale, "ui.live_stream_on", "Live Stream: ON")); sb.Append(',');
+            AppendProp(sb, "live_stream_off", L(locale, "ui.live_stream_off", "Live Stream: OFF")); sb.Append(',');
+            AppendProp(sb, "live_visit_title", L(locale, "ui.live_visit_title", "LIVE 3D VISIT")); sb.Append(',');
+            AppendProp(sb, "live_visit_synced", L(locale, "ui.live_visit_synced", "Live Sync")); sb.Append(',');
+            AppendProp(sb, "follow_host_on", L(locale, "ui.follow_host_on", "Follow Host: ON")); sb.Append(',');
+            AppendProp(sb, "follow_host_off", L(locale, "ui.follow_host_off", "Follow Host: OFF")); sb.Append(',');
+            AppendProp(sb, "jump_host", L(locale, "ui.jump_host", "Jump to Host")); sb.Append(',');
+            AppendProp(sb, "return_own_city", L(locale, "ui.return_own_city", "Return to My City")); sb.Append(',');
             AppendProp(sb, "session", L(locale, "ui.session", "Session")); sb.Append(',');
             AppendProp(sb, "local", L(locale, "ui.local", "Local")); sb.Append(',');
             AppendProp(sb, "population", L(locale, "ui.population", "Population")); sb.Append(',');
@@ -675,7 +786,9 @@ namespace MultiSkyLineII
             AppendProp(sb, "garbageProcessed", s.GarbageProcessed); sb.Append(',');
             sb.Append("\"borderElec\":").Append(s.HasElectricityOutsideConnection ? "true" : "false").Append(',');
             sb.Append("\"borderWater\":").Append(s.HasWaterOutsideConnection ? "true" : "false").Append(',');
-            sb.Append("\"borderSew\":").Append(s.HasSewageOutsideConnection ? "true" : "false");
+            sb.Append("\"borderSew\":").Append(s.HasSewageOutsideConnection ? "true" : "false").Append(',');
+            sb.Append("\"borderRoad\":").Append(s.HasRoadOutsideConnection ? "true" : "false").Append(',');
+            AppendProp(sb, "borderRoadCount", s.RoadOutsideConnectionCount);
             sb.Append('}');
         }
 

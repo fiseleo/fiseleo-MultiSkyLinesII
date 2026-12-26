@@ -43,6 +43,9 @@ namespace MultiSkyLineII
         [SettingsUISection("General")]
         public bool AllowCityVisits { get; set; }
 
+        [SettingsUISection("General")]
+        public bool RoadBridgeEnabled { get; set; }
+
         public MultiplayerSettings(IMod mod) : base(mod)
         {
             SetDefaults();
@@ -59,6 +62,7 @@ namespace MultiSkyLineII
             PlayerName = CreateRandomPlayerName();
             RoomPassword = string.Empty;
             AllowCityVisits = true;
+            RoadBridgeEnabled = true;
         }
 
         public DropdownItem<string>[] GetLanguageOptions()

@@ -313,6 +313,8 @@ function OverviewTab({ data, ui }) {
   const localName = data.localName || "";
   const snapshot = data.snapshot || {};
   const visit = data.visit || {};
+  const roadBridge = data.roadBridge || {};
+  const liveVisit = data.liveVisit || {};
   const statusBannerText = !data.networkEnabled
     ? tr(ui, "status_disabled", "Network disabled (enable in Options -> MS2)")
     : data.mode === "Host"
@@ -347,6 +349,52 @@ function OverviewTab({ data, ui }) {
         )
       )
     ),
+    liveVisit.active
+      ? React.createElement(
+          "div",
+          { style: { ...styles.infoCard, borderColor: "rgba(66,224,196,0.85)", background: "rgba(24,96,104,0.42)" } },
+          React.createElement(
+            "div",
+            { style: { ...styles.row, alignItems: "center" } },
+            React.createElement("strong", null, `${tr(ui, "live_visit_title", "LIVE 3D VISIT")} — ${liveVisit.hostPlayer || "?"}`),
+            React.createElement("span", { style: { ...styles.statusPill, ...styles.statusPillOk } }, `${tr(ui, "live_visit_synced", "Live Sync")}: +${Number(liveVisit.objAdded || 0)}B / +${Number(liveVisit.netAdded || 0)}R / -${Number(liveVisit.deleted || 0)}`)
+          ),
+          React.createElement(
+            "div",
+            { style: styles.btnRow },
+            React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("toggleFollowHost") }, liveVisit.followHost ? tr(ui, "follow_host_on", "Follow Host: ON") : tr(ui, "follow_host_off", "Follow Host: OFF")),
+            React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("jumpToHostCamera"), disabled: !liveVisit.hasHostCamera }, tr(ui, "jump_host", "Jump to Host")),
+            React.createElement("button", { type: "button", style: { ...styles.actionBtn, borderColor: "rgba(255,190,90,0.8)", background: "rgba(150,95,28,0.65)" }, onClick: () => safeTrigger("returnToOwnCity") }, tr(ui, "return_own_city", "Return to My City"))
+          )
+        )
+      : null,
+    data.networkEnabled
+      ? React.createElement(
+          "div",
+          { style: { ...styles.card, padding: "8rem 10rem", borderColor: roadBridge.enabled && roadBridge.partners ? "rgba(66,220,170,0.65)" : "rgba(110,150,188,0.38)" } },
+          React.createElement(
+            "div",
+            { style: { ...styles.row, alignItems: "center", marginBottom: "4rem" } },
+            React.createElement("strong", null, `${tr(ui, "road_bridge_title", "Cross-City Road Link")} (${Number(roadBridge.borderCount || 0)})`),
+            React.createElement(
+              "span",
+              { style: { ...styles.statusPill, ...(roadBridge.enabled && roadBridge.partners ? styles.statusPillOk : styles.statusPillDim) } },
+              roadBridge.partners ? roadBridge.partners : tr(ui, "road_no_partner", "Waiting for partner city with highway border...")
+            )
+          ),
+          React.createElement(
+            "div",
+            { style: { ...styles.row, alignItems: "center", marginBottom: "4rem" } },
+            React.createElement("span", { style: styles.muted }, `${tr(ui, "road_sent", "Sent")}: ${Number(roadBridge.carsSent || 0)} / ${Number(roadBridge.trucksSent || 0)}  ·  ${tr(ui, "road_received", "Arrived")}: ${Number(roadBridge.carsReceived || 0)} / ${Number(roadBridge.trucksReceived || 0)}`),
+            React.createElement(
+              "div",
+              { style: { display: "flex", gap: "6rem" } },
+              React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("toggleRoadBridge") }, roadBridge.enabled ? tr(ui, "road_bridge_on", "Road Bridge: ON") : tr(ui, "road_bridge_off", "Road Bridge: OFF")),
+              React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("sendRoadConvoy"), disabled: !roadBridge.enabled || !roadBridge.hasBorder || !roadBridge.partners }, tr(ui, "road_convoy", "Send Test Convoy"))
+            )
+          )
+        )
+      : null,
     visit.status || visit.readySaveName
       ? React.createElement(
           "div",
@@ -356,8 +404,8 @@ function OverviewTab({ data, ui }) {
             ? React.createElement(
                 React.Fragment,
                 null,
-                React.createElement("div", { style: { fontSize: "10rem", color: "#cfe9fb", marginBottom: "6rem" } }, tr(ui, "visit_save_warning", "Tip: Save your own city first before loading a friend's city.")),
-                React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("loadVisitedCity") }, tr(ui, "load_visited_city", "Load Visited City"))
+                React.createElement("div", { style: { fontSize: "10rem", color: "#cfe9fb", marginBottom: "6rem" } }, tr(ui, "visit_backup_info", "Auto-backs up your city and enables real-time live building, road, and camera sync.")),
+                React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("loadVisitedCity") }, tr(ui, "enter_live_visit", "Enter Live 3D Visit"))
               )
             : null
         )
@@ -374,6 +422,7 @@ function OverviewTab({ data, ui }) {
               "div",
               { style: { display: "flex", gap: "6rem", alignItems: "center" } },
               snapshot.time ? React.createElement("span", { style: styles.muted }, snapshot.time) : null,
+              React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem", ...(snapshot.liveStreaming ? { borderColor: "rgba(86,204,140,0.8)", background: "rgba(38,112,74,0.65)" } : null) }, onClick: () => safeTrigger("toggleLiveStream", snapshot.player) }, snapshot.liveStreaming ? tr(ui, "live_stream_on", "Live Stream: ON") : tr(ui, "live_stream_off", "Live Stream: OFF")),
               React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("requestSnapshot", snapshot.player) }, tr(ui, "refresh_snapshot", "Refresh")),
               React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("clearSnapshot") }, tr(ui, "close", "Close"))
             )
@@ -414,6 +463,7 @@ function OverviewTab({ data, ui }) {
           borderPill(tr(ui, "resource_electricity", "Electricity"), !!s.borderElec),
           borderPill(tr(ui, "resource_water", "Water"), !!s.borderWater),
           borderPill(tr(ui, "resource_sewage", "Sewage"), !!s.borderSew),
+          borderPill(`${tr(ui, "border_road", "Road")} (${Number(s.borderRoadCount || 0)})`, !!s.borderRoad),
           s.name && s.name !== localName
             ? React.createElement(
                 "div",

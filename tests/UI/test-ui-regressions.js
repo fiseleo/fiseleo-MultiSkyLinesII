@@ -73,5 +73,25 @@ assert(
   source.includes("(resource + 1) % 4"),
   "ContractsTab must cycle across all 4 resources including Garbage/Waste."
 );
+assert(
+  source.includes('safeTrigger("toggleRoadBridge"'),
+  "OverviewTab must trigger `toggleRoadBridge` for cross-city road link."
+);
+assert(
+  source.includes('safeTrigger("sendRoadConvoy"'),
+  "OverviewTab must trigger `sendRoadConvoy` for testing cross-city traffic."
+);
+assert(
+  source.includes('safeTrigger("toggleLiveStream"'),
+  "OverviewTab must trigger `toggleLiveStream` for real-time viewport streaming."
+);
+assert(
+  source.includes('safeTrigger("returnToOwnCity"'),
+  "OverviewTab must trigger `returnToOwnCity` during live 3D visit."
+);
+assert(
+  source.includes("borderRoad"),
+  "OverviewTab must display road border indicator pill."
+);
 
 console.log("UI regression checks passed.");

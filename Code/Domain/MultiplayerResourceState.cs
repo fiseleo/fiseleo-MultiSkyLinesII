@@ -185,6 +185,8 @@ namespace MultiSkyLineII
                 state.HasElectricityOutsideConnection = CachedHasElectricityOutsideConnection;
                 state.HasWaterOutsideConnection = CachedHasWaterOutsideConnection;
                 state.HasSewageOutsideConnection = CachedHasSewageOutsideConnection;
+                state.HasRoadOutsideConnection = CrossCityRoadBridgeSystem.HasRoadBorder;
+                state.RoadOutsideConnectionCount = CrossCityRoadBridgeSystem.DetectedRoadBorderCount;
 
                 return hasData;
             }

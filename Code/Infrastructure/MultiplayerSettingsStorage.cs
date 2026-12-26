@@ -88,6 +88,12 @@ namespace MultiSkyLineII
                     settings.AllowCityVisits = allowVisitsBool;
                 }
 
+                if (entries.TryGetValue(nameof(MultiplayerSettings.RoadBridgeEnabled), out var roadBridgeEnabled) &&
+                    bool.TryParse(roadBridgeEnabled, out var roadBridgeEnabledBool))
+                {
+                    settings.RoadBridgeEnabled = roadBridgeEnabledBool;
+                }
+
                 SelectedLocale = settings.CurrentLocale ?? "en-US";
             }
             catch (Exception e)
@@ -115,7 +121,8 @@ namespace MultiSkyLineII
                     $"{nameof(MultiplayerSettings.PlayerName)}={Uri.EscapeDataString(settings.PlayerName ?? string.Empty)}",
                     $"{nameof(MultiplayerSettings.CurrentLocale)}={Uri.EscapeDataString(settings.CurrentLocale ?? "en-US")}",
                     $"{nameof(MultiplayerSettings.RoomPassword)}={Uri.EscapeDataString(settings.RoomPassword ?? string.Empty)}",
-                    $"{nameof(MultiplayerSettings.AllowCityVisits)}={Uri.EscapeDataString(settings.AllowCityVisits.ToString())}"
+                    $"{nameof(MultiplayerSettings.AllowCityVisits)}={Uri.EscapeDataString(settings.AllowCityVisits.ToString())}",
+                    $"{nameof(MultiplayerSettings.RoadBridgeEnabled)}={Uri.EscapeDataString(settings.RoadBridgeEnabled.ToString())}"
                 };
 
                 File.WriteAllLines(FilePath, lines);

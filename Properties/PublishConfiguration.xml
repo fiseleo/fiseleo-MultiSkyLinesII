@@ -10,24 +10,27 @@
 
 &gt; Continued CS2 1.7 fork of **MS2 - MultiSkyLines II** (original author: **E3GE**, https://github.com/apavarino/MultiSkyLinesII).
 
-Bring your cities together with a real-time multiplayer resource trading, chat, and city-visiting experience for **Cities: Skylines II 1.7**.
+Bring your cities together with real-time multiplayer resource trading, **cross-city road traffic**, chat, and **real-time 3D city visiting** for **Cities: Skylines II 1.7**.
 
-### Main features (v1.50)
+### Main features (v1.60)
+- **Cross-City Road Bridge**: detects highway outside connections on both cities and bridges real passenger cars and cargo trucks across borders (`ROADFLOW`), with live Sent / Arrived counters, **Send Test Convoy**, custom highway labels (`MS2 Hwy`), incoming vehicle tags (`MS2 from City`), and 3D emerald border rings when the HUD is open
+- **Real-Time 3D City Visit and Live Stream**:
+  - **Live Stream Mode** inside `View City` continuously streams a friend's live city view without leaving your own city
+  - **Enter Live 3D Visit** auto-backs up your city (`MS2_ReturnBackup`), loads your friend's city, and syncs live **new buildings**, **new roads**, **bulldozed entities**, **simulation speed**, and **host camera beacon** in real time, with **Follow Host**, **Jump to Host**, and one-click **Return to My City**
 - **Multi-client Host / Client mode** (TCP, default port `25565`) with optional **Room Password** and one-click **Copy LAN IP**
-- **Live Multiplayer HUD** (`F8` or top-right `MS2` button) showing connection status, simulation date/speed, population, treasury, utilities, waste stats, and border connection indicators
+- **Live Multiplayer HUD** (`F8` or top-right `MS2` button) showing connection status, simulation date/speed, population, treasury, utilities, waste stats, and Electricity / Water / Sewage / Road border indicators
 - **All 4 Utility Contracts** applied every simulation tick via `MultiplayerUtilityTransferSystem` (Electricity, Fresh Water, Sewage, and **Garbage / Waste Processing**)
 - **`MS2 Exchange Hub`** prefab configured as a zero-upkeep power injection hub for imported electricity
 - **Public and Targeted Offers** with seller withdrawal, live delivery status, and host-to-client feedback notices
 - **In-Game Chat Tab** for player messages and synchronized trade notifications
-- **City Snapshots and 3D City Visits**: preview another player's live camera view right inside the HUD, or download a copy of their city save to visit in 3D (toggleable via **Allow City Snapshots and Visits**)
 - **Full Localization** in English (`en-US`), French (`fr-FR`), and Traditional Chinese (`zh-HANT`)
 
 ### Quick start
-1. Open **Options -&gt; MS2 - Multiplayer**, enable networking, choose Host or Client, set your player name, and optionally configure a Room Password and language.
+1. Open **Options -&gt; MS2 - Multiplayer**, enable networking, choose Host or Client, set your player name, and optionally configure a Room Password, Road Bridge, and language.
 2. Keep port `25565` open and reachable for remote clients (Hosts can click **Copy IP** in the HUD).
 3. Load a city session and press `F8` or click **MS2** in the top-right corner.
-4. For Electricity imports, optionally place an **MS2 Exchange Hub** (otherwise existing power plants or outside trade edges are used as fallback).
-5. **Tip:** Always save your own city before clicking **Load Visited City**.</LongDescription>
+4. For **Cross-City Road Bridge**, ensure both cities have at least one highway outside connection.
+5. For **Real-Time 3D Visit**, click **Visit 3D City** on a connected player; once downloaded, click **Enter Live 3D Visit** (your own city is auto-backed up so you can click **Return to My City** anytime).</LongDescription>
   <!--Thumbnail-->
   <Thumbnail Value="Properties/Thumbnail.png" />
   <!--Screenshot, can be set multiple times-->
@@ -38,7 +41,7 @@ Bring your cities together with a real-time multiplayer resource trading, chat, 
   <!--Link to the forum post where the mod can be discussed-->
   <ForumLink Value="" />
   <!--Version of the mod-->
-  <ModVersion Value="1.50" />
+  <ModVersion Value="1.60" />
   <!--Recommended version of the base game to use the mod-->
   <GameVersion Value="1.7.*" />
   <!--Dependency for the mod, can be set multiple times-->
@@ -46,14 +49,12 @@ Bring your cities together with a real-time multiplayer resource trading, chat, 
   <!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
   <RequiredDLC Value="" />
   <!--Change log for new version. Loaded from Properties/ChangeLog.md during build-->
-  <ChangeLog>- Fix Paradox Mods localization path so Traditional Chinese (`zh-HANT`) and French (`fr-FR`) load reliably from `.cache/Mods/pdx_mods/174115_*/Localization/`
-- Remove periodic assembly-scanning garbage reflection fallback to eliminate 150-230ms frame hitches
-- Add **Garbage / Waste Processing** contracts (completing all 4 utilities: Electricity, Water, Sewage, Waste)
-- Add optional **Room Password** (`AUTH`) protection for hosted rooms
-- Show Host **LAN IP** in the HUD with one-click **Copy IP** button
-- Add real-time **Chat** tab and system trade event feed
-- Add **View City** (live aerial JPEG snapshot) and **Visit 3D City** (chunked `.cok` save transfer + one-click load) with `Allow City Snapshots and Visits` toggle
-- Add Paradox Mods store screenshots</ChangeLog>
+  <ChangeLog>- Add **Cross-City Road Bridge** (`CrossCityRoadBridgeSystem` and `CrossCityRoadOverlaySystem`): detects highway outside connections on both cities and forwards real cars and cargo trucks between cities with live Sent/Arrived counters, custom border labels, incoming vehicle tags, 3D portal rings, and a **Send Test Convoy** button
+- Add **Real-Time 3D City Visit** (`RealTimeCityVisitSystem` and `RealTimeVisitOverlaySystem`): syncs newly built buildings/objects, new roads, bulldozed entities, simulation speed, and a live 3D host camera beacon in real time while visiting a friend's city
+- Add **Follow Host Camera**, **Jump to Host**, automatic pre-visit backup (`MS2_ReturnBackup`), frozen own-city stats during visits, and one-click **Return to My City**
+- Add **Live Stream** continuous viewport mode inside `View City` with reusable capture textures (no per-frame texture allocation)
+- Add `Road (N)` border pill in the Players tab and full `en-US` / `fr-FR` / `zh-HANT` localization for all new features
+- Add `RoadBridgeEnabled` option in Mod Settings</ChangeLog>
   <!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
   <ExternalLink Type="github" Url="https://github.com/fiseleo/fiseleo-MultiSkyLinesII" />
   <!--Supported values Public, Private, Unlisted-->

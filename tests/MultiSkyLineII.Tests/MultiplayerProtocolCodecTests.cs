@@ -216,4 +216,128 @@ public class MultiplayerProtocolCodecTests
         Assert.Equal("Alice", ert);
         Assert.Equal("Too big", err);
     }
+
+    [Fact]
+    public void State_And_Snapshot_RoundTrip_RoadBorders_And_BackwardCompat()
+    {
+        var state = new MultiplayerResourceState
+        {
+            Name = "RoadCity",
+            Money = 5000,
+            Population = 1200,
+            HasElectricityOutsideConnection = true,
+            HasRoadOutsideConnection = true,
+            RoadOutsideConnectionCount = 4,
+            SimulationDateText = "2028-05"
+        };
+
+        var stateLine = MultiplayerProtocolCodec.SerializeState(state);
+        Assert.True(MultiplayerProtocolCodec.TryParseState(stateLine, out var parsedState));
+        Assert.True(parsedState.HasRoadOutsideConnection);
+        Assert.Equal(4, parsedState.RoadOutsideConnectionCount);
+
+        var listLine = MultiplayerProtocolCodec.SerializeSnapshot(new List<MultiplayerResourceState> { state });
+        Assert.True(MultiplayerProtocolCodec.TryParseSnapshot(listLine, out var parsedList));
+        Assert.Single(parsedList);
+        Assert.True(parsedList[0].HasRoadOutsideConnection);
+        Assert.Equal(4, parsedList[0].RoadOutsideConnectionCount);
+
+        // Legacy v1.50 STATE without road border fields still parses cleanly
+        var legacy = "STATE|LegacyCity|100|200|300|200|180|100|80|70|90|50|45|15|0|1|2027-01|1|0|1|20|30|15";
+        Assert.True(MultiplayerProtocolCodec.TryParseState(legacy, out var legacyParsed));
+        Assert.False(legacyParsed.HasRoadOutsideConnection);
+        Assert.Equal(0, legacyParsed.RoadOutsideConnectionCount);
+    }
+
+    [Fact]
+    public void RoadFlow_And_RealTimeVisit_Messages_RoundTrip_Works()
+    {
+        var flowLine = MultiplayerProtocolCodec.SerializeRoadFlow(new MultiplayerProtocolCodec.RoadFlowMessage
+        {
+            FromPlayer = "City A",
+            ToPlayer = "City B",
+            Cars = 5,
+            Trucks = 2,
+            BorderDir = 1,
+            CargoResource = 3
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseRoadFlow(flowLine, out var flow));
+        Assert.Equal("City A", flow.FromPlayer);
+        Assert.Equal("City B", flow.ToPlayer);
+        Assert.Equal(5, flow.Cars);
+        Assert.Equal(2, flow.Trucks);
+        Assert.Equal(1, flow.BorderDir);
+        Assert.Equal(3, flow.CargoResource);
+
+        var joinLine = MultiplayerProtocolCodec.SerializeVisitJoin("Guest", "Host");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitJoin(joinLine, out var jv, out var jh));
+        Assert.Equal("Guest", jv);
+        Assert.Equal("Host", jh);
+
+        var leaveLine = MultiplayerProtocolCodec.SerializeVisitLeave("Guest", "Host");
+        Assert.True(MultiplayerProtocolCodec.TryParseVisitLeave(leaveLine, out var lv, out var lh));
+        Assert.Equal("Guest", lv);
+        Assert.Equal("Host", lh);
+
+        var camLine = MultiplayerProtocolCodec.SerializeCamSync(new MultiplayerProtocolCodec.CameraSyncMessage
+        {
+            HostPlayer = "Host",
+            PivotX = 12.5f, PivotY = 34.25f, PivotZ = -56.75f,
+            PosX = 100f, PosY = 200f, PosZ = -300f,
+            AngleX = 45.5f, AngleY = 32.0f,
+            Zoom = 420.5f,
+            IsPaused = false,
+            SimSpeed = 3
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseCamSync(camLine, out var cam));
+        Assert.Equal("Host", cam.HostPlayer);
+        Assert.Equal(12.5f, cam.PivotX);
+        Assert.Equal(-56.75f, cam.PivotZ);
+        Assert.Equal(420.5f, cam.Zoom);
+        Assert.False(cam.IsPaused);
+        Assert.Equal(3, cam.SimSpeed);
+
+        var objLine = MultiplayerProtocolCodec.SerializeWorldObjectAdd(new MultiplayerProtocolCodec.WorldObjectAddMessage
+        {
+            HostPlayer = "Host",
+            PrefabType = "BuildingPrefab",
+            PrefabName = "SmallFireStation01",
+            PosX = 10.5f, PosY = 1.25f, PosZ = -20.5f,
+            RotX = 0f, RotY = 0.7071f, RotZ = 0f, RotW = 0.7071f,
+            Elevation = 0f
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseWorldObjectAdd(objLine, out var obj));
+        Assert.Equal("BuildingPrefab", obj.PrefabType);
+        Assert.Equal("SmallFireStation01", obj.PrefabName);
+        Assert.Equal(10.5f, obj.PosX);
+
+        var netLine = MultiplayerProtocolCodec.SerializeWorldNetAdd(new MultiplayerProtocolCodec.WorldNetAddMessage
+        {
+            HostPlayer = "Host",
+            PrefabType = "RoadPrefab",
+            PrefabName = "Small Road",
+            Ax = 0f, Ay = 0f, Az = 0f,
+            Bx = 10f, By = 0f, Bz = 5f,
+            Cx = 20f, Cy = 0f, Cz = 5f,
+            Dx = 30f, Dy = 0f, Dz = 0f,
+            Elev0 = 0f, Elev1 = 10f
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseWorldNetAdd(netLine, out var net));
+        Assert.Equal("RoadPrefab", net.PrefabType);
+        Assert.Equal("Small Road", net.PrefabName);
+        Assert.Equal(30f, net.Dx);
+        Assert.Equal(10f, net.Elev1);
+
+        var delLine = MultiplayerProtocolCodec.SerializeWorldEntityDelete(new MultiplayerProtocolCodec.WorldEntityDeleteMessage
+        {
+            HostPlayer = "Host",
+            Kind = "N",
+            PrefabName = "Small Road",
+            X = 15.25f, Y = 0f, Z = 2.5f
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseWorldEntityDelete(delLine, out var del));
+        Assert.Equal("N", del.Kind);
+        Assert.Equal("Small Road", del.PrefabName);
+        Assert.Equal(15.25f, del.X);
+    }
 }

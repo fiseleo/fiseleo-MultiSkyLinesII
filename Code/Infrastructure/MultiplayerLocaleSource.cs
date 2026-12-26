@@ -45,6 +45,9 @@ namespace MultiSkyLineII
             AddOption(settings, nameof(MultiplayerSettings.AllowCityVisits),
                 T("option.allow_city_visits.label", "Allow City Snapshots & Visits"),
                 T("option.allow_city_visits.desc", "Allow connected players to view live city snapshots or download a copy to visit your 3D city."));
+            AddOption(settings, nameof(MultiplayerSettings.RoadBridgeEnabled),
+                T("option.road_bridge.label", "Cross-City Road Bridge"),
+                T("option.road_bridge.desc", "Connect highway outside connections with linked cities so real vehicles drive between cities."));
 
             _entries["Assets.NAME[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.name", "MS2 Exchange Hub");
             _entries["Assets.DESCRIPTION[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.desc", "Energy exchange hub used by MultiSkyLineII contracts.");

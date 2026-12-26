@@ -41,6 +41,14 @@ namespace MultiSkyLineII
             ModDiagnostics.Write("Registered BuildingPlacementDiagnosticsSystem at GameSimulation.");
             updateSystem.UpdateBefore<MultiplayerUtilityTransferSystem, ElectricityFlowSystem>(SystemUpdatePhase.GameSimulation);
             ModDiagnostics.Write("Registered MultiplayerUtilityTransferSystem before ElectricityFlowSystem at GameSimulation.");
+            updateSystem.UpdateAt<CrossCityRoadBridgeSystem>(SystemUpdatePhase.GameSimulation);
+            ModDiagnostics.Write("Registered CrossCityRoadBridgeSystem at GameSimulation.");
+            updateSystem.UpdateAt<CrossCityRoadOverlaySystem>(SystemUpdatePhase.Rendering);
+            ModDiagnostics.Write("Registered CrossCityRoadOverlaySystem at Rendering.");
+            updateSystem.UpdateBefore<RealTimeCityVisitSystem, Game.Tools.GenerateObjectsSystem>(SystemUpdatePhase.Modification1);
+            ModDiagnostics.Write("Registered RealTimeCityVisitSystem before GenerateObjectsSystem at Modification1.");
+            updateSystem.UpdateAt<RealTimeVisitOverlaySystem>(SystemUpdatePhase.Rendering);
+            ModDiagnostics.Write("Registered RealTimeVisitOverlaySystem at Rendering.");
             updateSystem.UpdateAt<NativeUiBootstrapSystem>(SystemUpdatePhase.UIUpdate);
             ModDiagnostics.Write("Registered NativeUiBootstrapSystem at UIUpdate.");
             ModDiagnostics.Info(nameof(OnLoad));
@@ -117,6 +125,9 @@ namespace MultiSkyLineII
             _network?.Dispose();
             _network = null;
             MultiplayerUtilityTransferSystem.ResetTargets();
+            CrossCityRoadBridgeSystem.ResetSessionStats();
+            RealTimeCityVisitSystem.ResetSession();
+            CityVisitService.DisposeCaptureResources();
             DestroyNativeUiBridge();
             UnregisterLocalizationSource();
             _localeSource = null;
