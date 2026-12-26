@@ -94,6 +94,24 @@ namespace MultiSkyLineII
                     settings.RoadBridgeEnabled = roadBridgeEnabledBool;
                 }
 
+                if (entries.TryGetValue(nameof(MultiplayerSettings.AutoUpnpPortForward), out var autoUpnp) &&
+                    bool.TryParse(autoUpnp, out var autoUpnpBool))
+                {
+                    settings.AutoUpnpPortForward = autoUpnpBool;
+                }
+
+                if (entries.TryGetValue(nameof(MultiplayerSettings.CoopBuildEnabled), out var coopBuild) &&
+                    bool.TryParse(coopBuild, out var coopBuildBool))
+                {
+                    settings.CoopBuildEnabled = coopBuildBool;
+                }
+
+                if (entries.TryGetValue(nameof(MultiplayerSettings.RequireMatchingMods), out var requireMods) &&
+                    bool.TryParse(requireMods, out var requireModsBool))
+                {
+                    settings.RequireMatchingMods = requireModsBool;
+                }
+
                 SelectedLocale = settings.CurrentLocale ?? "en-US";
             }
             catch (Exception e)
@@ -122,7 +140,10 @@ namespace MultiSkyLineII
                     $"{nameof(MultiplayerSettings.CurrentLocale)}={Uri.EscapeDataString(settings.CurrentLocale ?? "en-US")}",
                     $"{nameof(MultiplayerSettings.RoomPassword)}={Uri.EscapeDataString(settings.RoomPassword ?? string.Empty)}",
                     $"{nameof(MultiplayerSettings.AllowCityVisits)}={Uri.EscapeDataString(settings.AllowCityVisits.ToString())}",
-                    $"{nameof(MultiplayerSettings.RoadBridgeEnabled)}={Uri.EscapeDataString(settings.RoadBridgeEnabled.ToString())}"
+                    $"{nameof(MultiplayerSettings.RoadBridgeEnabled)}={Uri.EscapeDataString(settings.RoadBridgeEnabled.ToString())}",
+                    $"{nameof(MultiplayerSettings.AutoUpnpPortForward)}={Uri.EscapeDataString(settings.AutoUpnpPortForward.ToString())}",
+                    $"{nameof(MultiplayerSettings.CoopBuildEnabled)}={Uri.EscapeDataString(settings.CoopBuildEnabled.ToString())}",
+                    $"{nameof(MultiplayerSettings.RequireMatchingMods)}={Uri.EscapeDataString(settings.RequireMatchingMods.ToString())}"
                 };
 
                 File.WriteAllLines(FilePath, lines);

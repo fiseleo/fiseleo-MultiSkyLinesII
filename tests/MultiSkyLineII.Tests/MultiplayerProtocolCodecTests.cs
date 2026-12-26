@@ -340,4 +340,100 @@ public class MultiplayerProtocolCodecTests
         Assert.Equal("Small Road", del.PrefabName);
         Assert.Equal(15.25f, del.X);
     }
+
+    [Fact]
+    public void V170_Extended_State_Transit_Zone_Ping_Coop_And_ModSync_Work()
+    {
+        var state = new MultiplayerResourceState
+        {
+            Name = "HubCity",
+            HasRoadOutsideConnection = true,
+            RoadOutsideConnectionCount = 3,
+            HasTrainOutsideConnection = true,
+            HasShipOutsideConnection = true,
+            HasAirOutsideConnection = true,
+            CrossCityTradeIncome = 2450
+        };
+
+        var stateLine = MultiplayerProtocolCodec.SerializeState(state);
+        Assert.True(MultiplayerProtocolCodec.TryParseState(stateLine, out var parsedState));
+        Assert.True(parsedState.HasTrainOutsideConnection);
+        Assert.True(parsedState.HasShipOutsideConnection);
+        Assert.True(parsedState.HasAirOutsideConnection);
+        Assert.Equal(2450, parsedState.CrossCityTradeIncome);
+
+        var listLine = MultiplayerProtocolCodec.SerializeSnapshot(new List<MultiplayerResourceState> { state });
+        Assert.True(MultiplayerProtocolCodec.TryParseSnapshot(listLine, out var parsedList));
+        Assert.Single(parsedList);
+        Assert.True(parsedList[0].HasTrainOutsideConnection);
+        Assert.True(parsedList[0].HasAirOutsideConnection);
+        Assert.Equal(2450, parsedList[0].CrossCityTradeIncome);
+
+        // 8-field multi-modal ROADFLOW
+        var flowLine = MultiplayerProtocolCodec.SerializeRoadFlow(new MultiplayerProtocolCodec.RoadFlowMessage
+        {
+            FromPlayer = "A", ToPlayer = "B", Cars = 1, Trucks = 0, BorderDir = 2, CargoResource = 0, TransitMode = 3
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseRoadFlow(flowLine, out var flow));
+        Assert.Equal(3, flow.TransitMode);
+
+        // v1.60 7-field ROADFLOW backward compatibility
+        Assert.True(MultiplayerProtocolCodec.TryParseRoadFlow("ROADFLOW|A|B|2|1|0|0", out var legacyFlow));
+        Assert.Equal(0, legacyFlow.TransitMode);
+        Assert.Equal(2, legacyFlow.Cars);
+
+        // WORLDZONE
+        var zoneLine = MultiplayerProtocolCodec.SerializeWorldZoneUpdate(new MultiplayerProtocolCodec.WorldZoneUpdateMessage
+        {
+            HostPlayer = "Host", BlockX = 1.5f, BlockY = 2.5f, BlockZ = -3.5f,
+            SizeX = 4, SizeY = 6, PaletteCsv = ",Residential Low", CellsRle = "0x12,1x12"
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseWorldZoneUpdate(zoneLine, out var zone));
+        Assert.Equal(4, zone.SizeX);
+        Assert.Equal("0x12,1x12", zone.CellsRle);
+
+        // MAPPIN
+        var pingLine = MultiplayerProtocolCodec.SerializeMapPing(new MultiplayerProtocolCodec.MapPingMessage
+        {
+            SenderPlayer = "Guest", TargetHost = "Host", X = 10f, Y = 20f, Z = 30f, Label = "Build ramp here"
+        });
+        Assert.True(MultiplayerProtocolCodec.TryParseMapPing(pingLine, out var ping));
+        Assert.Equal("Build ramp here", ping.Label);
+        Assert.Equal(30f, ping.Z);
+
+        // COOPSTATE
+        var coopLine = MultiplayerProtocolCodec.SerializeCoopState("Host", true);
+        Assert.True(MultiplayerProtocolCodec.TryParseCoopState(coopLine, out var ch, out var ce));
+        Assert.Equal("Host", ch);
+        Assert.True(ce);
+
+        // MODLIST & ModSyncComparer
+        var hostMods = new List<MultiplayerProtocolCodec.SyncedModEntry>
+        {
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "174115", Name = "MultiSkyLines II Continued", Version = "1.70", IsLocal = false },
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "74324", Name = "Move It", Version = "0.5.0", IsLocal = false },
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "75816", Name = "Anarchy", Version = "1.7.0", IsLocal = false }
+        };
+        var localMods = new List<MultiplayerProtocolCodec.SyncedModEntry>
+        {
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "174115", Name = "MultiSkyLines II Continued", Version = "1.60", IsLocal = false },
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "74324", Name = "Move It", Version = "0.4.9", IsLocal = false },
+            new MultiplayerProtocolCodec.SyncedModEntry { Id = "local:Extra", Name = "ExtraTool", Version = "1.0", IsLocal = true }
+        };
+
+        var modLine = MultiplayerProtocolCodec.SerializeModList("Host", hostMods);
+        Assert.True(MultiplayerProtocolCodec.TryParseModList(modLine, out var modPlayer, out var parsedMods));
+        Assert.Equal("Host", modPlayer);
+        Assert.Equal(3, parsedMods.Count);
+
+        var report = ModSyncComparer.Compare(parsedMods, localMods);
+        Assert.False(report.IsSynced);
+        Assert.Equal(2, report.MatchedCount);
+        Assert.Single(report.MissingOnLocal);
+        Assert.Equal("75816", report.MissingOnLocal[0].Id);
+        Assert.Single(report.ExtraOnLocal);
+        Assert.Equal("ExtraTool", report.ExtraOnLocal[0].Name);
+        Assert.Single(report.VersionMismatches);
+        Assert.Contains("Move It", report.VersionMismatches[0]);
+    }
 }

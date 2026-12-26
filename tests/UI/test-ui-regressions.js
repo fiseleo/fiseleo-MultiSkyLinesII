@@ -93,5 +93,29 @@ assert(
   source.includes("borderRoad"),
   "OverviewTab must display road border indicator pill."
 );
+assert(
+  source.includes("function ModsTab"),
+  "ModsTab must exist in UI module."
+);
+assert(
+  source.includes('safeTrigger("syncHostMods")'),
+  "ModsTab must trigger `syncHostMods`."
+);
+assert(
+  source.includes('safeTrigger("sendMapPing")'),
+  "OverviewTab must trigger `sendMapPing`."
+);
+assert(
+  source.includes('safeTrigger("toggleCoopBuild")'),
+  "OverviewTab must trigger `toggleCoopBuild`."
+);
+assert(
+  source.includes('safeTrigger("copyPublicEndpoint")'),
+  "OverviewTab must trigger `copyPublicEndpoint` when UPnP is mapped."
+);
+assert(
+  source.includes("borderTrain"),
+  "OverviewTab must support multi-modal transit border pills."
+);
 
 console.log("UI regression checks passed.");

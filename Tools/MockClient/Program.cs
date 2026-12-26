@@ -56,6 +56,7 @@ if (!string.IsNullOrEmpty(roomPassword))
     await writer.WriteLineAsync($"AUTH|{Uri.EscapeDataString(roomPassword)}");
 }
 await writer.WriteLineAsync(SerializeState(state));
+await writer.WriteLineAsync($"MODLIST|{Uri.EscapeDataString(state.Name)}|174115,MultiSkyLines%20II%20Continued,1.70,0");
 
 var readTask = Task.Run(async () =>
 {
@@ -152,11 +153,32 @@ var readTask = Task.Run(async () =>
         if (line.StartsWith("SNAPREQ|", StringComparison.Ordinal))
         {
             var sparts = line.Split('|');
-            Console.WriteLine($"[RX] snapshot request from {Uri.UnescapeDataString(sparts.Length > 1 ? sparts[1] : "?")}");
-            if (sparts.Length == 3 && string.Equals(Uri.UnescapeDataString(sparts[2]), state.Name, StringComparison.OrdinalIgnoreCase))
+            var requesterRaw = sparts.Length > 1 ? sparts[1] : string.Empty;
+            Console.WriteLine($"[RX] snapshot request from {Uri.UnescapeDataString(requesterRaw)}");
+            var targetName = sparts.Length == 3 ? Uri.UnescapeDataString(sparts[2]) : string.Empty;
+            if (sparts.Length == 3 && string.Equals(targetName, state.Name, StringComparison.OrdinalIgnoreCase))
             {
-                outbound.Enqueue($"VISITERR|{Uri.EscapeDataString(state.Name)}|{sparts[1]}|{Uri.EscapeDataString("MockClient has no 3D camera.")}");
+                outbound.Enqueue($"VISITERR|{Uri.EscapeDataString(state.Name ?? "Mock")}|{requesterRaw}|{Uri.EscapeDataString("MockClient has no 3D camera.")}");
             }
+            continue;
+        }
+
+        if (line.StartsWith("MODLIST|", StringComparison.Ordinal))
+        {
+            var mp = line.Split('|');
+            Console.WriteLine($"[RX] modlist from {Uri.UnescapeDataString(mp.Length > 1 ? mp[1] : "?")} ({Math.Max(0, mp.Length - 2)} mods)");
+            continue;
+        }
+
+        if (line.StartsWith("ROADFLOW|", StringComparison.Ordinal))
+        {
+            Console.WriteLine($"[RX] roadflow: {line}");
+            continue;
+        }
+
+        if (line.StartsWith("MAPPIN|", StringComparison.Ordinal))
+        {
+            Console.WriteLine($"[RX] mappin: {line}");
             continue;
         }
 
@@ -210,6 +232,7 @@ var writeTask = Task.Run(async () =>
     await writer.WriteLineAsync($"AUTH|{Uri.EscapeDataString(roomPassword)}");
 }
 await writer.WriteLineAsync(SerializeState(state));
+await writer.WriteLineAsync($"MODLIST|{Uri.EscapeDataString(state.Name)}|174115,MultiSkyLines%20II%20Continued,1.70,0");
             await Task.Delay(2000, cts.Token);
         }
         catch (OperationCanceledException)
@@ -250,6 +273,10 @@ while (!cts.Token.IsCancellationRequested)
             Console.WriteLine("  proposals");
             Console.WriteLine("  state <money> <population>");
             Console.WriteLine("  border <e:0|1> <w:0|1> <s:0|1>");
+            Console.WriteLine("  convoy [cars] [trucks] [mode:0..3]");
+            Console.WriteLine("  visitjoin <host> | visitleave <host>");
+            Console.WriteLine("  pingmap <x> <y> <z> [label]");
+            Console.WriteLine("  mods [id:name:ver ...]");
             Console.WriteLine("  chat <message>");
             Console.WriteLine($"  autoaccept <0|1> (current: {(autoAcceptProposals ? 1 : 0)})");
             Console.WriteLine($"  autooffer <0|1> (current: {(autoOfferEnabled ? 1 : 0)})");
@@ -378,6 +405,58 @@ while (!cts.Token.IsCancellationRequested)
             }
             break;
 
+        case "convoy":
+        {
+            var cars = parts.Length >= 2 && int.TryParse(parts[1], out var cVal) ? cVal : 3;
+            var trucks = parts.Length >= 3 && int.TryParse(parts[2], out var tVal) ? tVal : 2;
+            var mode = parts.Length >= 4 && int.TryParse(parts[3], out var mVal) ? Math.Clamp(mVal, 0, 3) : 0;
+            outbound.Enqueue($"ROADFLOW|{Uri.EscapeDataString(state.Name)}||{cars}|{trucks}|1|0|{mode}");
+            Console.WriteLine($"Queued convoy: cars={cars} trucks={trucks} mode={mode}");
+            break;
+        }
+
+        case "visitjoin":
+            if (parts.Length >= 2)
+            {
+                outbound.Enqueue($"VISITJOIN|{Uri.EscapeDataString(state.Name)}|{Uri.EscapeDataString(parts[1])}");
+                Console.WriteLine($"Sent VISITJOIN to {parts[1]}");
+            }
+            break;
+
+        case "visitleave":
+            if (parts.Length >= 2)
+            {
+                outbound.Enqueue($"VISITLEAVE|{Uri.EscapeDataString(state.Name)}|{Uri.EscapeDataString(parts[1])}");
+                Console.WriteLine($"Sent VISITLEAVE to {parts[1]}");
+            }
+            break;
+
+        case "pingmap":
+            if (parts.Length >= 4)
+            {
+                var label = parts.Length >= 5 ? string.Join(" ", parts.Skip(4)) : $"{state.Name} pin";
+                outbound.Enqueue($"MAPPIN|{Uri.EscapeDataString(state.Name)}||{parts[1]}|{parts[2]}|{parts[3]}|{Uri.EscapeDataString(label)}");
+                Console.WriteLine($"Sent MAPPIN at ({parts[1]}, {parts[2]}, {parts[3]}) label={label}");
+            }
+            break;
+
+        case "mods":
+        {
+            var entries = new List<string> { "174115,MultiSkyLines%20II%20Continued,1.70,0" };
+            for (var i = 1; i < parts.Length; i++)
+            {
+                var tok = parts[i].Split(':');
+                if (tok.Length >= 2)
+                {
+                    var ver = tok.Length >= 3 ? tok[2] : "1.0";
+                    entries.Add($"{Uri.EscapeDataString(tok[0])},{Uri.EscapeDataString(tok[1])},{Uri.EscapeDataString(ver)},0");
+                }
+            }
+            outbound.Enqueue($"MODLIST|{Uri.EscapeDataString(state.Name)}|{string.Join("|", entries)}");
+            Console.WriteLine($"Sent MODLIST ({entries.Count} mods)");
+            break;
+        }
+
         case "quit":
         case "exit":
             cts.Cancel();
@@ -405,7 +484,9 @@ static string SerializeState(LocalState s)
         s.HasElectricityOutsideConnection ? 1 : 0,
         s.HasWaterOutsideConnection ? 1 : 0,
         s.HasSewageOutsideConnection ? 1 : 0,
-        0, 0, 0);
+        0, 0, 0,
+        1, 4,
+        1, 1, 1, 0);
 }
 
 static bool TryParsePingReq(string line, out long id)

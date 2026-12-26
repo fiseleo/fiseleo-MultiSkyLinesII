@@ -18,6 +18,7 @@
     <Compile Include="..\..\Code\Domain\MultiplayerResourceStateModel.cs" Link="Source\MultiplayerResourceStateModel.cs" />
     <Compile Include="..\..\Code\Domain\MultiplayerContractRules.cs" Link="Source\MultiplayerContractRules.cs" />
     <Compile Include="..\..\Code\Domain\MultiplayerSettlementProcessor.cs" Link="Source\MultiplayerSettlementProcessor.cs" />
+    <Compile Include="..\..\Code\Domain\ModSyncComparer.cs" Link="Source\ModSyncComparer.cs" />
     <Compile Include="..\..\Code\Infrastructure\MultiplayerProtocolCodec.cs" Link="Source\MultiplayerProtocolCodec.cs" />
   </ItemGroup>
 </Project>

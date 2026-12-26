@@ -46,6 +46,15 @@ namespace MultiSkyLineII
         [SettingsUISection("General")]
         public bool RoadBridgeEnabled { get; set; }
 
+        [SettingsUISection("General")]
+        public bool AutoUpnpPortForward { get; set; }
+
+        [SettingsUISection("General")]
+        public bool CoopBuildEnabled { get; set; }
+
+        [SettingsUISection("General")]
+        public bool RequireMatchingMods { get; set; }
+
         public MultiplayerSettings(IMod mod) : base(mod)
         {
             SetDefaults();
@@ -63,6 +72,9 @@ namespace MultiSkyLineII
             RoomPassword = string.Empty;
             AllowCityVisits = true;
             RoadBridgeEnabled = true;
+            AutoUpnpPortForward = true;
+            CoopBuildEnabled = false;
+            RequireMatchingMods = false;
         }
 
         public DropdownItem<string>[] GetLanguageOptions()

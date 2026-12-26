@@ -315,6 +315,8 @@ function OverviewTab({ data, ui }) {
   const visit = data.visit || {};
   const roadBridge = data.roadBridge || {};
   const liveVisit = data.liveVisit || {};
+  const upnp = data.upnp || {};
+  const modSync = data.modSync || {};
   const statusBannerText = !data.networkEnabled
     ? tr(ui, "status_disabled", "Network disabled (enable in Options -> MS2)")
     : data.mode === "Host"
@@ -342,29 +344,53 @@ function OverviewTab({ data, ui }) {
           "div",
           { style: { display: "flex", alignItems: "center", gap: "6rem" } },
           data.passwordProtected ? React.createElement("span", { style: { ...styles.statusPill, borderColor: "rgba(235,180,65,0.7)", color: "#ffe3a8" } }, tr(ui, "password_protected", "PWD")) : null,
+          React.createElement(
+            "span",
+            { style: { ...styles.statusPill, ...(modSync.synced !== false ? styles.statusPillOk : { borderColor: "rgba(235,165,55,0.8)", background: "rgba(150,95,25,0.5)", color: "#ffe8b6" }) } },
+            modSync.synced !== false ? tr(ui, "mods_ok", "Mods OK") : `${Number(modSync.missingCount || 0)} ${tr(ui, "mods_missing", "missing")}`
+          ),
+          data.networkEnabled && data.mode === "Host" && upnp.publicEndpoint
+            ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem", borderColor: "rgba(86,204,140,0.8)" }, onClick: () => safeTrigger("copyPublicEndpoint") }, `${tr(ui, "copy_public_ip", "Copy WAN")}`)
+            : null,
           data.networkEnabled && data.mode === "Host" && data.lanEndpoint
             ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("copyLanEndpoint") }, tr(ui, "copy_ip", "Copy IP"))
             : null,
           React.createElement("span", { style: styles.muted }, `v${data.version || "?"}`)
         )
-      )
+      ),
+      data.networkEnabled && data.mode === "Host" && upnp.status && upnp.status !== "Idle"
+        ? React.createElement("div", { style: { ...styles.muted, marginTop: "3rem", fontSize: "10rem" } }, `${tr(ui, "upnp_label", "UPnP")}: ${upnp.status}${upnp.publicEndpoint ? ` (${upnp.publicEndpoint})` : ""}`)
+        : null
     ),
-    liveVisit.active
+    liveVisit.active || liveVisit.hasVisitors
       ? React.createElement(
           "div",
           { style: { ...styles.infoCard, borderColor: "rgba(66,224,196,0.85)", background: "rgba(24,96,104,0.42)" } },
           React.createElement(
             "div",
             { style: { ...styles.row, alignItems: "center" } },
-            React.createElement("strong", null, `${tr(ui, "live_visit_title", "LIVE 3D VISIT")} — ${liveVisit.hostPlayer || "?"}`),
-            React.createElement("span", { style: { ...styles.statusPill, ...styles.statusPillOk } }, `${tr(ui, "live_visit_synced", "Live Sync")}: +${Number(liveVisit.objAdded || 0)}B / +${Number(liveVisit.netAdded || 0)}R / -${Number(liveVisit.deleted || 0)}`)
+            React.createElement("strong", null, liveVisit.active ? `${tr(ui, "live_visit_title", "LIVE 3D VISIT")} — ${liveVisit.hostPlayer || "?"}` : `${tr(ui, "live_visit_title", "LIVE 3D VISIT")} (Hosting)`),
+            React.createElement("span", { style: { ...styles.statusPill, ...styles.statusPillOk } }, `${tr(ui, "live_visit_synced", "Live Sync")}: +${Number(liveVisit.objAdded || 0)}B / +${Number(liveVisit.netAdded || 0)}R / +${Number(liveVisit.zonesUpdated || 0)}Z / -${Number(liveVisit.deleted || 0)}`)
           ),
           React.createElement(
             "div",
             { style: styles.btnRow },
-            React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("toggleFollowHost") }, liveVisit.followHost ? tr(ui, "follow_host_on", "Follow Host: ON") : tr(ui, "follow_host_off", "Follow Host: OFF")),
-            React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("jumpToHostCamera"), disabled: !liveVisit.hasHostCamera }, tr(ui, "jump_host", "Jump to Host")),
-            React.createElement("button", { type: "button", style: { ...styles.actionBtn, borderColor: "rgba(255,190,90,0.8)", background: "rgba(150,95,28,0.65)" }, onClick: () => safeTrigger("returnToOwnCity") }, tr(ui, "return_own_city", "Return to My City"))
+            liveVisit.active
+              ? React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("toggleFollowHost") }, liveVisit.followHost ? tr(ui, "follow_host_on", "Follow Host: ON") : tr(ui, "follow_host_off", "Follow Host: OFF"))
+              : null,
+            liveVisit.active
+              ? React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("jumpToHostCamera"), disabled: !liveVisit.hasHostCamera }, tr(ui, "jump_host", "Jump to Host"))
+              : null,
+            React.createElement("button", { type: "button", style: { ...styles.actionBtn, borderColor: "rgba(255,95,180,0.8)" }, onClick: () => safeTrigger("sendMapPing") }, tr(ui, "send_ping", "3D Ping")),
+            liveVisit.hasActivePing
+              ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, borderColor: "rgba(255,210,80,0.8)" }, onClick: () => safeTrigger("jumpToMapPing") }, tr(ui, "jump_ping", "Go to Ping"))
+              : null,
+            data.mode === "Host"
+              ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, ...(liveVisit.coopEnabled ? { borderColor: "rgba(86,204,140,0.8)", background: "rgba(38,112,74,0.65)" } : null) }, onClick: () => safeTrigger("toggleCoopBuild") }, liveVisit.coopEnabled ? tr(ui, "coop_build_on", "Co-op Build: ON") : tr(ui, "coop_build_off", "Co-op Build: OFF"))
+              : React.createElement("span", { style: { ...styles.statusPill, ...(liveVisit.coopEnabled ? styles.statusPillOk : styles.statusPillDim) } }, liveVisit.coopEnabled ? tr(ui, "coop_build_on", "Co-op Build: ON") : tr(ui, "coop_build_off", "Co-op Build: OFF")),
+            liveVisit.active
+              ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, borderColor: "rgba(255,190,90,0.8)", background: "rgba(150,95,28,0.65)" }, onClick: () => safeTrigger("returnToOwnCity") }, tr(ui, "return_own_city", "Return to My City"))
+              : null
           )
         )
       : null,
@@ -385,10 +411,10 @@ function OverviewTab({ data, ui }) {
           React.createElement(
             "div",
             { style: { ...styles.row, alignItems: "center", marginBottom: "4rem" } },
-            React.createElement("span", { style: styles.muted }, `${tr(ui, "road_sent", "Sent")}: ${Number(roadBridge.carsSent || 0)} / ${Number(roadBridge.trucksSent || 0)}  ·  ${tr(ui, "road_received", "Arrived")}: ${Number(roadBridge.carsReceived || 0)} / ${Number(roadBridge.trucksReceived || 0)}`),
+            React.createElement("span", { style: styles.muted }, `${tr(ui, "road_sent", "Sent")}: ${Number(roadBridge.carsSent || 0)}/${Number(roadBridge.trucksSent || 0)} · ${tr(ui, "road_received", "Arrived")}: ${Number(roadBridge.carsReceived || 0)}/${Number(roadBridge.trucksReceived || 0)} · ${tr(ui, "border_train", "Train")}: ${Number(roadBridge.trainsExchanged || 0)} · ${tr(ui, "border_ship", "Ship")}: ${Number(roadBridge.shipsExchanged || 0)} · ${tr(ui, "border_air", "Air")}: ${Number(roadBridge.planesExchanged || 0)} · ${tr(ui, "trade_income", "Trade")}: +${formatMoney(roadBridge.tradeIncome || 0)}`),
             React.createElement(
               "div",
-              { style: { display: "flex", gap: "6rem" } },
+              { style: { display: "flex", gap: "6rem", flexShrink: 0 } },
               React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("toggleRoadBridge") }, roadBridge.enabled ? tr(ui, "road_bridge_on", "Road Bridge: ON") : tr(ui, "road_bridge_off", "Road Bridge: OFF")),
               React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("sendRoadConvoy"), disabled: !roadBridge.enabled || !roadBridge.hasBorder || !roadBridge.partners }, tr(ui, "road_convoy", "Send Test Convoy"))
             )
@@ -464,6 +490,9 @@ function OverviewTab({ data, ui }) {
           borderPill(tr(ui, "resource_water", "Water"), !!s.borderWater),
           borderPill(tr(ui, "resource_sewage", "Sewage"), !!s.borderSew),
           borderPill(`${tr(ui, "border_road", "Road")} (${Number(s.borderRoadCount || 0)})`, !!s.borderRoad),
+          s.borderTrain ? borderPill(tr(ui, "border_train", "Train"), true) : null,
+          s.borderShip ? borderPill(tr(ui, "border_ship", "Ship"), true) : null,
+          s.borderAir ? borderPill(tr(ui, "border_air", "Air"), true) : null,
           s.name && s.name !== localName
             ? React.createElement(
                 "div",
@@ -877,6 +906,77 @@ function ChatTab({ data, ui }) {
   );
 }
 
+function ModsTab({ data, ui }) {
+  const modSync = data.modSync || {};
+  const missing = Array.isArray(modSync.missing) ? modSync.missing : [];
+  const mismatches = Array.isArray(modSync.mismatches) ? modSync.mismatches : [];
+  const hostMods = Array.isArray(modSync.hostMods) ? modSync.hostMods : [];
+
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(
+      "div",
+      { style: styles.infoCard },
+      React.createElement(
+        "div",
+        { style: styles.row },
+        React.createElement("strong", null, tr(ui, "mods_title", "Mod Synchronization")),
+        React.createElement("span", { style: { ...styles.statusPill, ...(modSync.synced !== false ? styles.statusPillOk : { borderColor: "rgba(235,165,55,0.8)", color: "#ffe8b6" }) } }, `Host: ${Number(modSync.hostCount || 0)} | Local: ${Number(modSync.localCount || 0)} | Match: ${Number(modSync.matchedCount || 0)}`)
+      ),
+      React.createElement("div", { style: { fontSize: "10rem", color: "#cfe9fb", marginBottom: "6rem" } }, tr(ui, "mods_restart_hint", "After subscribing missing mods, restart CS2 once downloads complete.")),
+      modSync.syncStatus ? React.createElement("div", { style: { fontSize: "10rem", color: "#ffe3a8", marginBottom: "6rem" } }, modSync.syncStatus) : null,
+      React.createElement(
+        "div",
+        { style: styles.btnRow },
+        React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("syncHostMods"), disabled: missing.length === 0 }, `${tr(ui, "mods_sync_btn", "Sync Missing Mods")} (${missing.length})`),
+        React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("refreshMods") }, tr(ui, "mods_refresh", "Refresh")),
+        React.createElement("button", { type: "button", style: styles.actionBtn, onClick: () => safeTrigger("copyModList") }, tr(ui, "mods_copy", "Copy List"))
+      )
+    ),
+    missing.length > 0
+      ? React.createElement(
+          "div",
+          { style: styles.warningCard },
+          React.createElement("div", { style: styles.row }, React.createElement("strong", null, `Missing (${missing.length})`)),
+          missing.map((m, i) =>
+            React.createElement(
+              "div",
+              { key: `miss-${i}`, style: { ...styles.row, alignItems: "center" } },
+              React.createElement("span", null, `${m.name || m.id} ${m.version ? `v${m.version}` : ""}`),
+              !m.isLocal && /^\d+$/.test(String(m.id || ""))
+                ? React.createElement("button", { type: "button", style: { ...styles.actionBtn, padding: "2rem 7rem", fontSize: "10rem" }, onClick: () => safeTrigger("openModDetail", String(m.id)) }, tr(ui, "mods_open_pdx", "Open PDX"))
+                : React.createElement("span", { style: styles.muted }, "LOCAL")
+            )
+          )
+        )
+      : null,
+    mismatches.length > 0
+      ? React.createElement(
+          "div",
+          { style: styles.warningCard },
+          React.createElement("div", { style: styles.row }, React.createElement("strong", null, `Version Mismatches (${mismatches.length})`)),
+          mismatches.map((line, i) => React.createElement("div", { key: `mm-${i}`, style: { fontSize: "10rem" } }, line))
+        )
+      : null,
+    React.createElement(
+      "div",
+      { style: styles.card },
+      React.createElement("div", { style: styles.row }, React.createElement("strong", null, `Host Active Mods (${hostMods.length})`)),
+      hostMods.length === 0
+        ? React.createElement("div", { style: styles.muted }, tr(ui, "mods_none", "No mod list received yet."))
+        : hostMods.map((m, i) =>
+            React.createElement(
+              "div",
+              { key: `hm-${i}`, style: { ...styles.row, marginBottom: "3rem", fontSize: "11rem" } },
+              React.createElement("span", null, m.name || m.id),
+              React.createElement("span", { style: styles.muted }, `${m.isLocal ? "LOCAL" : `#${m.id}`} ${m.version ? `v${m.version}` : ""}`)
+            )
+          )
+    )
+  );
+}
+
 function MultiplayerPanel() {
   const visible = useValue(visible$);
   const payloadText = useValue(payload$);
@@ -891,6 +991,7 @@ function MultiplayerPanel() {
 
   let content = React.createElement(OverviewTab, { data, ui });
   if (tab === "contracts") content = React.createElement(ContractsTab, { data, ui });
+  if (tab === "mods") content = React.createElement(ModsTab, { data, ui });
   if (tab === "chat") content = React.createElement(ChatTab, { data, ui });
   if (tab === "debug") content = React.createElement(DebugTab, { data, ui });
 
@@ -918,6 +1019,7 @@ function MultiplayerPanel() {
         { style: styles.tabs },
         React.createElement(TabButton, { label: tr(ui, "tab_overview", "Players"), active: tab === "overview", onClick: () => setTab("overview") }),
         React.createElement(TabButton, { label: tr(ui, "tab_contracts", "Contracts"), active: tab === "contracts", onClick: () => setTab("contracts") }),
+        React.createElement(TabButton, { label: tr(ui, "tab_mods", "Mods"), active: tab === "mods", onClick: () => setTab("mods") }),
         React.createElement(TabButton, { label: tr(ui, "tab_chat", "Chat"), active: tab === "chat", onClick: () => setTab("chat") }),
         React.createElement(TabButton, { label: tr(ui, "tab_debug", "Debug"), active: tab === "debug", onClick: () => setTab("debug") })
       ),

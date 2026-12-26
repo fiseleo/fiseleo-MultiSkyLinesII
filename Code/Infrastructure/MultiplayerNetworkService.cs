@@ -77,12 +77,21 @@ namespace MultiSkyLineII
         private string _roomPassword = string.Empty;
         private bool _allowCityVisits = true;
         private bool _roadBridgeEnabled = true;
+        private bool _autoUpnpEnabled = true;
+        private bool _coopBuildEnabled;
+        private bool _requireMatchingMods;
         private bool _isVisitingRemoteCity;
         private string _visitingHostPlayer = string.Empty;
         private bool _hasReturnBackup;
         private MultiplayerResourceState? _preVisitOwnState;
         private string _liveStreamTargetPlayer = string.Empty;
         private DateTime _nextLiveStreamRequestUtc = DateTime.MinValue;
+        private DateTime _nextTradeIncomeCreditUtc = DateTime.MinValue;
+        private readonly UpnpPortMapper _upnpMapper = new UpnpPortMapper();
+        private readonly ModSyncService _modSyncService = new ModSyncService();
+        private List<MultiplayerProtocolCodec.SyncedModEntry> _hostModList = new List<MultiplayerProtocolCodec.SyncedModEntry>();
+        private readonly Dictionary<string, List<MultiplayerProtocolCodec.SyncedModEntry>> _remoteModLists = new Dictionary<string, List<MultiplayerProtocolCodec.SyncedModEntry>>(StringComparer.OrdinalIgnoreCase);
+        private bool _modListSentThisSession;
         private SnapshotView _latestSnapshot = new SnapshotView();
         private int _snapshotSeq;
         private string _visitStatusText = string.Empty;
@@ -150,6 +159,148 @@ namespace MultiSkyLineII
         public bool IsVisitingRemoteCity { get { lock (_sync) return _isVisitingRemoteCity; } }
         public string VisitingHostPlayer { get { lock (_sync) return _visitingHostPlayer; } }
         public bool HasReturnBackup { get { lock (_sync) return _hasReturnBackup; } }
+        public string UpnpStatus => _upnpMapper.Status;
+        public string PublicWanEndpoint => _upnpMapper.PublicEndpoint;
+        public bool IsCoopBuildEnabled { get { lock (_sync) return _coopBuildEnabled; } }
+        public bool RequireMatchingMods { get { lock (_sync) return _requireMatchingMods; } }
+        public string ModSyncStatus => _modSyncService.SyncStatus;
+
+        public bool HasActiveVisitors
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _activeVisitors.Count > 0;
+                }
+            }
+        }
+
+        public void ToggleCoopBuild()
+        {
+            if (!IsHost)
+            {
+                _remoteNotices.Enqueue("Only the city host can toggle Co-op Build.");
+                return;
+            }
+            bool next;
+            string hostName;
+            lock (_sync)
+            {
+                _coopBuildEnabled = !_coopBuildEnabled;
+                next = _coopBuildEnabled;
+                hostName = NormalizePlayerName(GetLocalState().Name);
+                BroadcastToAuthenticated(MultiplayerProtocolCodec.SerializeCoopState(hostName, next));
+            }
+            RealTimeCityVisitSystem.CoopBuildEnabled = next;
+            _remoteNotices.Enqueue(next ? "Co-op Build enabled for visitors!" : "Co-op Build disabled (view-only).");
+            AddDebugLog($"Co-op build toggled -> {next}");
+        }
+
+        public void RequestSendMapPing()
+        {
+            RealTimeVisitOverlaySystem.SendPingRequested = true;
+            _remoteNotices.Enqueue("3D map ping sent!");
+        }
+
+        public void RequestJumpToMapPing()
+        {
+            RealTimeVisitOverlaySystem.JumpToPingRequested = true;
+        }
+
+        public void RefreshLocalModsAsync()
+        {
+            _ = RefreshLocalModsInternalAsync();
+        }
+
+        private async Task RefreshLocalModsInternalAsync()
+        {
+            var mods = await _modSyncService.CaptureLocalModsAsync().ConfigureAwait(false);
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            var line = MultiplayerProtocolCodec.SerializeModList(localName, mods);
+            lock (_sync)
+            {
+                if (IsHost)
+                {
+                    _hostModList = mods.ToList();
+                    BroadcastToAuthenticated(line);
+                }
+                else
+                {
+                    _outboundMessages.Enqueue(line);
+                }
+                _modListSentThisSession = true;
+            }
+            AddDebugLog($"Mod list refreshed ({mods.Count} mods).");
+        }
+
+        public void SyncMissingHostModsAsync()
+        {
+            var report = GetModSyncReport();
+            if (report.MissingOnLocal.Count == 0)
+            {
+                _remoteNotices.Enqueue("All host mods are already synced.");
+                return;
+            }
+            _ = SyncMissingHostModsInternalAsync(report.MissingOnLocal);
+        }
+
+        private async Task SyncMissingHostModsInternalAsync(IReadOnlyList<MultiplayerProtocolCodec.SyncedModEntry> missing)
+        {
+            var res = await _modSyncService.SubscribeAndEnableMissingModsAsync(missing).ConfigureAwait(false);
+            _remoteNotices.Enqueue(res.Message);
+            AddDebugLog($"Mod sync result: {res.Message}");
+        }
+
+        public void OpenModDetail(string modId)
+        {
+            _modSyncService.OpenModDetailInGame(modId);
+        }
+
+        internal List<MultiplayerProtocolCodec.SyncedModEntry> GetHostModListSnapshot()
+        {
+            lock (_sync)
+            {
+                return IsHost
+                    ? _modSyncService.GetCachedLocalMods().ToList()
+                    : _hostModList.ToList();
+            }
+        }
+
+        internal List<MultiplayerProtocolCodec.SyncedModEntry> GetLocalModListSnapshot()
+        {
+            return _modSyncService.GetCachedLocalMods().ToList();
+        }
+
+        internal ModSyncReport GetModSyncReport()
+        {
+            var local = _modSyncService.GetCachedLocalMods();
+            var host = GetHostModListSnapshot();
+            if (IsHost)
+            {
+                // On host, compare against first remote client with a mod list if present, otherwise self (100% synced)
+                lock (_sync)
+                {
+                    var firstRemote = _remoteModLists.Values.FirstOrDefault();
+                    if (firstRemote != null)
+                        return ModSyncComparer.Compare(local, firstRemote);
+                }
+                return ModSyncComparer.Compare(local, local);
+            }
+            return ModSyncComparer.Compare(host, local);
+        }
+
+        public string GetModListExportText()
+        {
+            var mods = GetHostModListSnapshot();
+            var sb = new StringBuilder();
+            for (var i = 0; i < mods.Count; i++)
+            {
+                var m = mods[i];
+                sb.AppendLine($"[{(m.IsLocal ? "LOCAL" : m.Id)}] {m.Name} (v{m.Version})");
+            }
+            return sb.ToString().TrimEnd();
+        }
 
         public void ToggleRoadBridge()
         {
@@ -548,7 +699,13 @@ namespace MultiSkyLineII
             _roomPassword = settings.RoomPassword ?? string.Empty;
             _allowCityVisits = settings.AllowCityVisits;
             _roadBridgeEnabled = settings.RoadBridgeEnabled;
+            _autoUpnpEnabled = settings.AutoUpnpPortForward;
+            _coopBuildEnabled = settings.CoopBuildEnabled;
+            _requireMatchingMods = settings.RequireMatchingMods;
             CrossCityRoadBridgeSystem.BridgeEnabled = _roadBridgeEnabled;
+            RealTimeCityVisitSystem.CoopBuildEnabled = _coopBuildEnabled;
+            _modListSentThisSession = false;
+            RefreshLocalModsAsync();
 
             if (!settings.HostMode &&
                 (string.Equals(settings.ServerAddress, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
@@ -570,6 +727,12 @@ namespace MultiSkyLineII
                 RunDetached("host-loop", () => RunHostLoop(_configuredBindAddress, _configuredPort, token), token);
                 ModDiagnostics.Info($"Multiplayer host started on {_configuredBindAddress}:{_configuredPort}");
                 AddDebugLog($"Host started on {_configuredBindAddress}:{_configuredPort}");
+                if (_autoUpnpEnabled && !string.Equals(_configuredBindAddress, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+                {
+                    var lanIp = ResolveBestLanIPv4();
+                    RunDetached("upnp-map", () => _upnpMapper.TryMapPortAsync(_configuredPort, lanIp, token), token);
+                    AddDebugLog($"UPnP port mapping requested for TCP {_configuredPort} -> {lanIp}");
+                }
             }
             else
             {
@@ -677,6 +840,10 @@ namespace MultiSkyLineII
                 MultiplayerUtilityTransferSystem.ResetTargets();
                 CrossCityRoadBridgeSystem.ResetSessionStats();
                 RealTimeCityVisitSystem.ResetSession();
+                _upnpMapper.TryUnmapPortAsync();
+                _hostModList.Clear();
+                _remoteModLists.Clear();
+                _modListSentThisSession = false;
                 IsHost = false;
                 AddDebugLog("Network stopped.");
             }
@@ -1051,6 +1218,22 @@ namespace MultiSkyLineII
                             {
                                 HandleWorldEntityDeleteMessage(worldDel);
                             }
+                            else if (MultiplayerProtocolCodec.TryParseWorldZoneUpdate(line, out var worldZone))
+                            {
+                                HandleWorldZoneUpdateMessage(worldZone);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseMapPing(line, out var mapPing))
+                            {
+                                HandleMapPingMessage(mapPing);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseCoopState(line, out var coopHost, out var coopEnabled))
+                            {
+                                HandleCoopStateMessage(coopHost, coopEnabled);
+                            }
+                            else if (MultiplayerProtocolCodec.TryParseModList(line, out var modPlayer, out var modEntries))
+                            {
+                                HandleModListMessage(modPlayer, modEntries, hostSession);
+                            }
                             else if (IsHost && TryParseContractRequest(line, out var proposal))
                             {
                                 AddDebugLog($"RX CONTRACTREQ seller={proposal.SellerPlayer} buyer={(string.IsNullOrWhiteSpace(proposal.BuyerPlayer) ? "ANY" : proposal.BuyerPlayer)} units={proposal.UnitsPerTick}");
@@ -1192,12 +1375,27 @@ namespace MultiSkyLineII
                                     await writer.WriteLineAsync(SerializeContracts()).ConfigureAwait(false);
                                     await writer.WriteLineAsync(SerializeProposals()).ConfigureAwait(false);
                                     await writer.WriteLineAsync(SerializeSettlements(minSettlementId)).ConfigureAwait(false);
+                                    var localMods = _modSyncService.GetCachedLocalMods();
+                                    if (localMods.Count > 0)
+                                    {
+                                        await writer.WriteLineAsync(MultiplayerProtocolCodec.SerializeModList(GetLocalState().Name, localMods)).ConfigureAwait(false);
+                                    }
+                                    await writer.WriteLineAsync(MultiplayerProtocolCodec.SerializeCoopState(GetLocalState().Name, IsCoopBuildEnabled)).ConfigureAwait(false);
                                     AddDebugLog("TX LIST/CONTRACTS/PROPOSALS/SETTLES");
                                 }
                             }
                             else
                             {
                                 await writer.WriteLineAsync(SerializeState(GetLocalState())).ConfigureAwait(false);
+                                if (!_modListSentThisSession)
+                                {
+                                    var localMods = _modSyncService.GetCachedLocalMods();
+                                    if (localMods.Count > 0)
+                                    {
+                                        await writer.WriteLineAsync(MultiplayerProtocolCodec.SerializeModList(GetLocalState().Name, localMods)).ConfigureAwait(false);
+                                        _modListSentThisSession = true;
+                                    }
+                                }
                                 AddDebugLog("TX STATE (periodic)");
                             }
 
@@ -1254,6 +1452,7 @@ namespace MultiSkyLineII
                             if (!stillConnected)
                             {
                                 _remoteStates.Remove(remoteName);
+                                _remoteModLists.Remove(remoteName);
                                 _activeVisitors.Remove(remoteName);
                                 _hostRelayVisitorsByTarget.Remove(remoteName);
                                 foreach (var kvp in _hostRelayVisitorsByTarget)
@@ -2413,16 +2612,21 @@ namespace MultiSkyLineII
 
         private void HandleWorldObjectAddMessage(MultiplayerProtocolCodec.WorldObjectAddMessage msg)
         {
-            bool visitingThis;
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            bool acceptHere;
             lock (_sync)
             {
-                visitingThis = _isVisitingRemoteCity &&
-                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var visitingThis = _isVisitingRemoteCity &&
+                                   string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var hostAcceptingCoop = _coopBuildEnabled &&
+                                        _activeVisitors.Count > 0 &&
+                                        string.Equals(localName, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                acceptHere = visitingThis || hostAcceptingCoop;
             }
-            if (visitingThis)
+            if (acceptHere)
             {
                 RealTimeCityVisitSystem.EnqueueIncomingObjectAdd(msg);
-                return;
+                if (!IsHost) return;
             }
             if (IsHost)
             {
@@ -2432,16 +2636,21 @@ namespace MultiSkyLineII
 
         private void HandleWorldNetAddMessage(MultiplayerProtocolCodec.WorldNetAddMessage msg)
         {
-            bool visitingThis;
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            bool acceptHere;
             lock (_sync)
             {
-                visitingThis = _isVisitingRemoteCity &&
-                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var visitingThis = _isVisitingRemoteCity &&
+                                   string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var hostAcceptingCoop = _coopBuildEnabled &&
+                                        _activeVisitors.Count > 0 &&
+                                        string.Equals(localName, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                acceptHere = visitingThis || hostAcceptingCoop;
             }
-            if (visitingThis)
+            if (acceptHere)
             {
                 RealTimeCityVisitSystem.EnqueueIncomingNetAdd(msg);
-                return;
+                if (!IsHost) return;
             }
             if (IsHost)
             {
@@ -2451,20 +2660,104 @@ namespace MultiSkyLineII
 
         private void HandleWorldEntityDeleteMessage(MultiplayerProtocolCodec.WorldEntityDeleteMessage msg)
         {
-            bool visitingThis;
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            bool acceptHere;
             lock (_sync)
             {
-                visitingThis = _isVisitingRemoteCity &&
-                               string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var visitingThis = _isVisitingRemoteCity &&
+                                   string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var hostAcceptingCoop = _coopBuildEnabled &&
+                                        _activeVisitors.Count > 0 &&
+                                        string.Equals(localName, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                acceptHere = visitingThis || hostAcceptingCoop;
             }
-            if (visitingThis)
+            if (acceptHere)
             {
                 RealTimeCityVisitSystem.EnqueueIncomingDelete(msg);
-                return;
+                if (!IsHost) return;
             }
             if (IsHost)
             {
                 RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeWorldEntityDelete(msg));
+            }
+        }
+
+        private void HandleWorldZoneUpdateMessage(MultiplayerProtocolCodec.WorldZoneUpdateMessage msg)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            bool acceptHere;
+            lock (_sync)
+            {
+                var visitingThis = _isVisitingRemoteCity &&
+                                   string.Equals(_visitingHostPlayer, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                var hostAcceptingCoop = _coopBuildEnabled &&
+                                        _activeVisitors.Count > 0 &&
+                                        string.Equals(localName, msg.HostPlayer, StringComparison.OrdinalIgnoreCase);
+                acceptHere = visitingThis || hostAcceptingCoop;
+            }
+            if (acceptHere)
+            {
+                RealTimeCityVisitSystem.EnqueueIncomingZoneUpdate(msg);
+                if (!IsHost) return;
+            }
+            if (IsHost)
+            {
+                RelayLiveVisitLineFromHost(msg.HostPlayer, MultiplayerProtocolCodec.SerializeWorldZoneUpdate(msg));
+            }
+        }
+
+        private void HandleMapPingMessage(MultiplayerProtocolCodec.MapPingMessage msg)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (!string.Equals(msg.SenderPlayer, localName, StringComparison.OrdinalIgnoreCase))
+            {
+                RealTimeVisitOverlaySystem.SetIncomingPing(new Unity.Mathematics.float3(msg.X, msg.Y, msg.Z), msg.SenderPlayer, msg.Label);
+                _remoteNotices.Enqueue($"Ping from {msg.SenderPlayer}: {msg.Label}");
+            }
+            if (IsHost)
+            {
+                BroadcastToAuthenticated(MultiplayerProtocolCodec.SerializeMapPing(msg));
+            }
+        }
+
+        private void HandleCoopStateMessage(string hostPlayer, bool enabled)
+        {
+            if (IsHost)
+                return;
+
+            lock (_sync)
+            {
+                if (_isVisitingRemoteCity && string.Equals(_visitingHostPlayer, hostPlayer, StringComparison.OrdinalIgnoreCase))
+                {
+                    _coopBuildEnabled = enabled;
+                    RealTimeCityVisitSystem.CoopBuildEnabled = enabled;
+                }
+            }
+        }
+
+        private void HandleModListMessage(string playerName, List<MultiplayerProtocolCodec.SyncedModEntry> mods, HostClientSession sourceSession)
+        {
+            var localName = NormalizePlayerName(GetLocalState().Name);
+            if (string.Equals(playerName, localName, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            lock (_sync)
+            {
+                _remoteModLists[playerName] = mods ?? new List<MultiplayerProtocolCodec.SyncedModEntry>();
+                if (!IsHost)
+                {
+                    _hostModList = _remoteModLists[playerName];
+                }
+            }
+            AddDebugLog($"RX MODLIST from {playerName}: {(mods?.Count ?? 0)} mods.");
+
+            if (!IsHost)
+            {
+                var report = ModSyncComparer.Compare(mods, _modSyncService.GetCachedLocalMods());
+                if (!report.IsSynced && _requireMatchingMods)
+                {
+                    _remoteNotices.Enqueue($"Mod mismatch: {report.MissingOnLocal.Count} missing, {report.VersionMismatches.Count} version diff(s).");
+                }
             }
         }
 
@@ -2485,23 +2778,43 @@ namespace MultiSkyLineII
 
         private void ProcessLiveStreamAndSyncQueuesOnMainThread(string localPlayerName)
         {
-            // 1. Update road bridge partners from connected states
+            // 1. Update multi-modal transit partners from connected states
             var roadPartners = new List<string>();
+            var hasTrainPartner = false;
+            var hasShipPartner = false;
+            var hasAirPartner = false;
             lock (_sync)
             {
                 foreach (var kvp in _remoteStates)
                 {
-                    if (!string.Equals(kvp.Key, localPlayerName, StringComparison.OrdinalIgnoreCase) &&
-                        kvp.Value.HasRoadOutsideConnection)
-                    {
+                    if (string.Equals(kvp.Key, localPlayerName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (kvp.Value.HasRoadOutsideConnection)
                         roadPartners.Add(kvp.Value.Name);
-                    }
+                    if (kvp.Value.HasTrainOutsideConnection) hasTrainPartner = true;
+                    if (kvp.Value.HasShipOutsideConnection) hasShipPartner = true;
+                    if (kvp.Value.HasAirOutsideConnection) hasAirPartner = true;
                 }
             }
             CrossCityRoadBridgeSystem.HasActiveRoadPartners = roadPartners.Count > 0;
+            CrossCityRoadBridgeSystem.HasActiveTrainPartners = hasTrainPartner;
+            CrossCityRoadBridgeSystem.HasActiveShipPartners = hasShipPartner;
+            CrossCityRoadBridgeSystem.HasActiveAirPartners = hasAirPartner;
             CrossCityRoadBridgeSystem.ActivePartnerSummary = roadPartners.Count > 0 ? string.Join(", ", roadPartners) : string.Empty;
 
-            // 2. Drain outgoing cross-city road flows
+            // 1b. Credit cross-city trade income every 15s
+            if (DateTime.UtcNow >= _nextTradeIncomeCreditUtc)
+            {
+                _nextTradeIncomeCreditUtc = DateTime.UtcNow.AddSeconds(15);
+                if (CrossCityRoadBridgeSystem.TryDequeuePendingTradeIncome(out var tradeDelta) && tradeDelta > 0)
+                {
+                    QueuePendingLocalMoneyDelta(tradeDelta);
+                    AddDebugLog($"Credited cross-city trade revenue: +${tradeDelta}");
+                }
+            }
+
+            // 2. Drain outgoing cross-city road/transit flows
             while (CrossCityRoadBridgeSystem.TryDequeueOutgoingRoadFlow(out var flow))
             {
                 var line = MultiplayerProtocolCodec.SerializeRoadFlow(flow);
@@ -2518,22 +2831,55 @@ namespace MultiSkyLineII
                 }
             }
 
-            // 3. Drain outgoing real-time visit sync deltas to active visitors
+            // 3. Drain outgoing real-time visit sync deltas
+            bool sendToHostForCoop;
+            lock (_sync)
+            {
+                sendToHostForCoop = _isVisitingRemoteCity && _coopBuildEnabled;
+            }
+            void SendVisitDelta(string serialized)
+            {
+                if (sendToHostForCoop)
+                {
+                    RouteOrHandle(VisitingHostPlayer, serialized, null);
+                }
+                else
+                {
+                    BroadcastToActiveVisitors(serialized);
+                }
+            }
+
             while (RealTimeCityVisitSystem.TryDequeueOutgoingCamera(out var cam))
             {
                 BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeCamSync(cam));
             }
             while (RealTimeCityVisitSystem.TryDequeueOutgoingObjectAdd(out var obj))
             {
-                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldObjectAdd(obj));
+                SendVisitDelta(MultiplayerProtocolCodec.SerializeWorldObjectAdd(obj));
             }
             while (RealTimeCityVisitSystem.TryDequeueOutgoingNetAdd(out var net))
             {
-                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldNetAdd(net));
+                SendVisitDelta(MultiplayerProtocolCodec.SerializeWorldNetAdd(net));
             }
             while (RealTimeCityVisitSystem.TryDequeueOutgoingDelete(out var del))
             {
-                BroadcastToActiveVisitors(MultiplayerProtocolCodec.SerializeWorldEntityDelete(del));
+                SendVisitDelta(MultiplayerProtocolCodec.SerializeWorldEntityDelete(del));
+            }
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingZoneUpdate(out var zone))
+            {
+                SendVisitDelta(MultiplayerProtocolCodec.SerializeWorldZoneUpdate(zone));
+            }
+            while (RealTimeCityVisitSystem.TryDequeueOutgoingPing(out var ping))
+            {
+                var pingLine = MultiplayerProtocolCodec.SerializeMapPing(ping);
+                if (IsHost)
+                {
+                    lock (_sync) { BroadcastToAuthenticated(pingLine); }
+                }
+                else
+                {
+                    _outboundMessages.Enqueue(pingLine);
+                }
             }
 
             // 4. Continuous live viewport streaming (SNAPREQ every 420ms)

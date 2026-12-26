@@ -187,6 +187,10 @@ namespace MultiSkyLineII
                 state.HasSewageOutsideConnection = CachedHasSewageOutsideConnection;
                 state.HasRoadOutsideConnection = CrossCityRoadBridgeSystem.HasRoadBorder;
                 state.RoadOutsideConnectionCount = CrossCityRoadBridgeSystem.DetectedRoadBorderCount;
+                state.HasTrainOutsideConnection = CrossCityRoadBridgeSystem.HasTrainBorder;
+                state.HasShipOutsideConnection = CrossCityRoadBridgeSystem.HasShipBorder;
+                state.HasAirOutsideConnection = CrossCityRoadBridgeSystem.HasAirBorder;
+                state.CrossCityTradeIncome = (int)Math.Min(int.MaxValue, CrossCityRoadBridgeSystem.TotalTradeIncome);
 
                 return hasData;
             }

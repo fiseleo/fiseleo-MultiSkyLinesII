@@ -169,6 +169,14 @@ namespace MultiSkyLineII
                 AddBinding(new TriggerBinding(Group, "toggleFollowHost", ToggleFollowHost));
                 AddBinding(new TriggerBinding(Group, "jumpToHostCamera", JumpToHostCamera));
                 AddBinding(new TriggerBinding(Group, "returnToOwnCity", ReturnToOwnCity));
+                AddBinding(new TriggerBinding(Group, "copyPublicEndpoint", CopyPublicEndpoint));
+                AddBinding(new TriggerBinding(Group, "toggleCoopBuild", ToggleCoopBuild));
+                AddBinding(new TriggerBinding(Group, "sendMapPing", SendMapPing));
+                AddBinding(new TriggerBinding(Group, "jumpToMapPing", JumpToMapPing));
+                AddBinding(new TriggerBinding(Group, "refreshMods", RefreshMods));
+                AddBinding(new TriggerBinding(Group, "syncHostMods", SyncHostMods));
+                AddBinding(new TriggerBinding<string>(Group, "openModDetail", OpenModDetail));
+                AddBinding(new TriggerBinding(Group, "copyModList", CopyModList));
                 _bindingsRegistered = true;
                 ModDiagnostics.Write("NativeUiBridge bindings registered.");
                 _visibleBinding?.Update(_visible);
@@ -435,6 +443,78 @@ namespace MultiSkyLineII
             PublishSnapshot(force: true);
         }
 
+        private void CopyPublicEndpoint()
+        {
+            if (_networkService == null)
+                return;
+            var endpoint = _networkService.PublicWanEndpoint;
+            if (string.IsNullOrWhiteSpace(endpoint))
+                return;
+            try
+            {
+                GUIUtility.systemCopyBuffer = endpoint;
+                var locale = LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
+                SetUiMessage($"{L(locale, "ui.copied_ip", "Copied:")} {endpoint}");
+            }
+            catch (Exception e)
+            {
+                SetUiMessage($"Copy failed: {e.Message}");
+            }
+            PublishSnapshot(force: true);
+        }
+
+        private void ToggleCoopBuild()
+        {
+            _networkService?.ToggleCoopBuild();
+            PublishSnapshot(force: true);
+        }
+
+        private void SendMapPing()
+        {
+            _networkService?.RequestSendMapPing();
+            PublishSnapshot(force: true);
+        }
+
+        private void JumpToMapPing()
+        {
+            _networkService?.RequestJumpToMapPing();
+            PublishSnapshot(force: true);
+        }
+
+        private void RefreshMods()
+        {
+            _networkService?.RefreshLocalModsAsync();
+            PublishSnapshot(force: true);
+        }
+
+        private void SyncHostMods()
+        {
+            _networkService?.SyncMissingHostModsAsync();
+            PublishSnapshot(force: true);
+        }
+
+        private void OpenModDetail(string modId)
+        {
+            _networkService?.OpenModDetail(modId);
+        }
+
+        private void CopyModList()
+        {
+            if (_networkService == null)
+                return;
+            try
+            {
+                var text = _networkService.GetModListExportText();
+                GUIUtility.systemCopyBuffer = text ?? string.Empty;
+                SetUiMessage("Mod list copied to clipboard.");
+            }
+            catch (Exception e)
+            {
+                SetUiMessage($"Copy failed: {e.Message}");
+            }
+            PublishSnapshot(force: true);
+        }
+
         private void ReturnToOwnCity()
         {
             if (_networkService == null)
@@ -642,18 +722,79 @@ namespace MultiSkyLineII
             AppendProp(sb, "carsSent", CrossCityRoadBridgeSystem.TotalCarsSent); sb.Append(',');
             AppendProp(sb, "trucksSent", CrossCityRoadBridgeSystem.TotalTrucksSent); sb.Append(',');
             AppendProp(sb, "carsReceived", CrossCityRoadBridgeSystem.TotalCarsReceived); sb.Append(',');
-            AppendProp(sb, "trucksReceived", CrossCityRoadBridgeSystem.TotalTrucksReceived);
+            AppendProp(sb, "trucksReceived", CrossCityRoadBridgeSystem.TotalTrucksReceived); sb.Append(',');
+            sb.Append("\"hasTrain\":").Append(CrossCityRoadBridgeSystem.HasTrainBorder ? "true" : "false").Append(',');
+            sb.Append("\"hasShip\":").Append(CrossCityRoadBridgeSystem.HasShipBorder ? "true" : "false").Append(',');
+            sb.Append("\"hasAir\":").Append(CrossCityRoadBridgeSystem.HasAirBorder ? "true" : "false").Append(',');
+            AppendProp(sb, "trainsExchanged", CrossCityRoadBridgeSystem.TotalTrainsExchanged); sb.Append(',');
+            AppendProp(sb, "shipsExchanged", CrossCityRoadBridgeSystem.TotalShipsExchanged); sb.Append(',');
+            AppendProp(sb, "planesExchanged", CrossCityRoadBridgeSystem.TotalPlanesExchanged); sb.Append(',');
+            AppendProp(sb, "tradeIncome", CrossCityRoadBridgeSystem.TotalTradeIncome);
+            sb.Append("},");
+            sb.Append("\"upnp\":{");
+            AppendProp(sb, "status", _networkService.UpnpStatus ?? "Idle"); sb.Append(',');
+            AppendProp(sb, "publicEndpoint", _networkService.PublicWanEndpoint ?? string.Empty);
             sb.Append("},");
             sb.Append("\"liveVisit\":{");
             sb.Append("\"active\":").Append(_networkService.IsVisitingRemoteCity ? "true" : "false").Append(',');
+            sb.Append("\"hasVisitors\":").Append(_networkService.HasActiveVisitors ? "true" : "false").Append(',');
             AppendProp(sb, "hostPlayer", _networkService.VisitingHostPlayer ?? string.Empty); sb.Append(',');
             sb.Append("\"hasReturnBackup\":").Append(_networkService.HasReturnBackup ? "true" : "false").Append(',');
             sb.Append("\"followHost\":").Append(RealTimeVisitOverlaySystem.FollowHostCamera ? "true" : "false").Append(',');
             sb.Append("\"hasHostCamera\":").Append(RealTimeVisitOverlaySystem.HasHostCamera ? "true" : "false").Append(',');
+            sb.Append("\"coopEnabled\":").Append(_networkService.IsCoopBuildEnabled ? "true" : "false").Append(',');
+            sb.Append("\"hasActivePing\":").Append(RealTimeVisitOverlaySystem.HasActivePing ? "true" : "false").Append(',');
+            AppendProp(sb, "activePingLabel", RealTimeVisitOverlaySystem.ActivePingLabel ?? string.Empty); sb.Append(',');
+            AppendProp(sb, "activePingSender", RealTimeVisitOverlaySystem.ActivePingSender ?? string.Empty); sb.Append(',');
             AppendProp(sb, "objAdded", RealTimeCityVisitSystem.SyncedObjectsAdded); sb.Append(',');
             AppendProp(sb, "netAdded", RealTimeCityVisitSystem.SyncedNetsAdded); sb.Append(',');
+            AppendProp(sb, "zonesUpdated", RealTimeCityVisitSystem.SyncedZonesUpdated); sb.Append(',');
             AppendProp(sb, "deleted", RealTimeCityVisitSystem.SyncedDeletions);
             sb.Append("},");
+            var modReport = _networkService.GetModSyncReport();
+            var hostMods = _networkService.GetHostModListSnapshot();
+            var localMods = _networkService.GetLocalModListSnapshot();
+            sb.Append("\"modSync\":{");
+            sb.Append("\"synced\":").Append(modReport.IsSynced ? "true" : "false").Append(',');
+            AppendProp(sb, "localCount", localMods.Count); sb.Append(',');
+            AppendProp(sb, "hostCount", hostMods.Count); sb.Append(',');
+            AppendProp(sb, "matchedCount", modReport.MatchedCount); sb.Append(',');
+            AppendProp(sb, "missingCount", modReport.MissingOnLocal.Count); sb.Append(',');
+            AppendProp(sb, "extraCount", modReport.ExtraOnLocal.Count); sb.Append(',');
+            AppendProp(sb, "mismatchCount", modReport.VersionMismatches.Count); sb.Append(',');
+            AppendProp(sb, "syncStatus", _networkService.ModSyncStatus ?? string.Empty); sb.Append(',');
+            sb.Append("\"missing\":[");
+            for (var i = 0; i < modReport.MissingOnLocal.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                var m = modReport.MissingOnLocal[i];
+                sb.Append('{');
+                AppendProp(sb, "id", m.Id); sb.Append(',');
+                AppendProp(sb, "name", m.Name); sb.Append(',');
+                AppendProp(sb, "version", m.Version); sb.Append(',');
+                sb.Append("\"isLocal\":").Append(m.IsLocal ? "true" : "false");
+                sb.Append('}');
+            }
+            sb.Append("],\"mismatches\":[");
+            for (var i = 0; i < modReport.VersionMismatches.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                AppendString(sb, modReport.VersionMismatches[i]);
+            }
+            sb.Append("],\"hostMods\":[");
+            var modLimit = Math.Min(hostMods.Count, 80);
+            for (var i = 0; i < modLimit; i++)
+            {
+                if (i > 0) sb.Append(',');
+                var m = hostMods[i];
+                sb.Append('{');
+                AppendProp(sb, "id", m.Id); sb.Append(',');
+                AppendProp(sb, "name", m.Name); sb.Append(',');
+                AppendProp(sb, "version", m.Version); sb.Append(',');
+                sb.Append("\"isLocal\":").Append(m.IsLocal ? "true" : "false");
+                sb.Append('}');
+            }
+            sb.Append("]},");
             sb.Append("\"visit\":{");
             AppendProp(sb, "status", _networkService.VisitStatusText ?? string.Empty); sb.Append(',');
             AppendProp(sb, "progress", _networkService.VisitProgressPercent); sb.Append(',');
@@ -706,6 +847,26 @@ namespace MultiSkyLineII
             AppendProp(sb, "follow_host_off", L(locale, "ui.follow_host_off", "Follow Host: OFF")); sb.Append(',');
             AppendProp(sb, "jump_host", L(locale, "ui.jump_host", "Jump to Host")); sb.Append(',');
             AppendProp(sb, "return_own_city", L(locale, "ui.return_own_city", "Return to My City")); sb.Append(',');
+            AppendProp(sb, "tab_mods", L(locale, "ui.tab_mods", "Mods")); sb.Append(',');
+            AppendProp(sb, "copy_public_ip", L(locale, "ui.copy_public_ip", "Copy WAN")); sb.Append(',');
+            AppendProp(sb, "upnp_label", L(locale, "ui.upnp_label", "UPnP")); sb.Append(',');
+            AppendProp(sb, "border_train", L(locale, "ui.border_train", "Train")); sb.Append(',');
+            AppendProp(sb, "border_ship", L(locale, "ui.border_ship", "Ship")); sb.Append(',');
+            AppendProp(sb, "border_air", L(locale, "ui.border_air", "Air")); sb.Append(',');
+            AppendProp(sb, "trade_income", L(locale, "ui.trade_income", "Trade")); sb.Append(',');
+            AppendProp(sb, "coop_build_on", L(locale, "ui.coop_build_on", "Co-op Build: ON")); sb.Append(',');
+            AppendProp(sb, "coop_build_off", L(locale, "ui.coop_build_off", "Co-op Build: OFF")); sb.Append(',');
+            AppendProp(sb, "send_ping", L(locale, "ui.send_ping", "3D Ping")); sb.Append(',');
+            AppendProp(sb, "jump_ping", L(locale, "ui.jump_ping", "Go to Ping")); sb.Append(',');
+            AppendProp(sb, "mods_ok", L(locale, "ui.mods_ok", "Mods OK")); sb.Append(',');
+            AppendProp(sb, "mods_missing", L(locale, "ui.mods_missing", "missing")); sb.Append(',');
+            AppendProp(sb, "mods_sync_btn", L(locale, "ui.mods_sync_btn", "Sync Missing Mods")); sb.Append(',');
+            AppendProp(sb, "mods_refresh", L(locale, "ui.mods_refresh", "Refresh")); sb.Append(',');
+            AppendProp(sb, "mods_copy", L(locale, "ui.mods_copy", "Copy List")); sb.Append(',');
+            AppendProp(sb, "mods_open_pdx", L(locale, "ui.mods_open_pdx", "Open PDX")); sb.Append(',');
+            AppendProp(sb, "mods_title", L(locale, "ui.mods_title", "Mod Synchronization")); sb.Append(',');
+            AppendProp(sb, "mods_restart_hint", L(locale, "ui.mods_restart_hint", "After subscribing missing mods, restart CS2 once downloads complete.")); sb.Append(',');
+            AppendProp(sb, "mods_none", L(locale, "ui.mods_none", "No mod list received yet.")); sb.Append(',');
             AppendProp(sb, "session", L(locale, "ui.session", "Session")); sb.Append(',');
             AppendProp(sb, "local", L(locale, "ui.local", "Local")); sb.Append(',');
             AppendProp(sb, "population", L(locale, "ui.population", "Population")); sb.Append(',');
@@ -788,7 +949,11 @@ namespace MultiSkyLineII
             sb.Append("\"borderWater\":").Append(s.HasWaterOutsideConnection ? "true" : "false").Append(',');
             sb.Append("\"borderSew\":").Append(s.HasSewageOutsideConnection ? "true" : "false").Append(',');
             sb.Append("\"borderRoad\":").Append(s.HasRoadOutsideConnection ? "true" : "false").Append(',');
-            AppendProp(sb, "borderRoadCount", s.RoadOutsideConnectionCount);
+            AppendProp(sb, "borderRoadCount", s.RoadOutsideConnectionCount); sb.Append(',');
+            sb.Append("\"borderTrain\":").Append(s.HasTrainOutsideConnection ? "true" : "false").Append(',');
+            sb.Append("\"borderShip\":").Append(s.HasShipOutsideConnection ? "true" : "false").Append(',');
+            sb.Append("\"borderAir\":").Append(s.HasAirOutsideConnection ? "true" : "false").Append(',');
+            AppendProp(sb, "tradeIncome", s.CrossCityTradeIncome);
             sb.Append('}');
         }
 

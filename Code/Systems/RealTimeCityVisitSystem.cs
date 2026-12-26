@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Text;
 using Colossal.Mathematics;
 using Game;
 using Game.Buildings;
@@ -12,6 +13,7 @@ using Game.Rendering;
 using Game.SceneFlow;
 using Game.Simulation;
 using Game.Tools;
+using Game.Zones;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -21,8 +23,16 @@ namespace MultiSkyLineII
 {
     public sealed partial class RealTimeCityVisitSystem : GameSystemBase
     {
+        private struct ReplayEchoEntry
+        {
+            public float3 Position;
+            public DateTime UntilUtc;
+        }
+
         private const int MaxCapturePerFrame = 24;
+        private const int MaxZoneCapturePerFrame = 12;
         private const int MaxReplayPerFrame = 16;
+        private const float EchoSuppressRadiusSq = 2.5f * 2.5f;
 
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldObjectAddMessage> OutgoingObjects =
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldObjectAddMessage>();
@@ -30,6 +40,8 @@ namespace MultiSkyLineII
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldNetAddMessage>();
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldEntityDeleteMessage> OutgoingDeletes =
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldEntityDeleteMessage>();
+        private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldZoneUpdateMessage> OutgoingZones =
+            new ConcurrentQueue<MultiplayerProtocolCodec.WorldZoneUpdateMessage>();
 
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldObjectAddMessage> IncomingObjects =
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldObjectAddMessage>();
@@ -37,15 +49,21 @@ namespace MultiSkyLineII
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldNetAddMessage>();
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldEntityDeleteMessage> IncomingDeletes =
             new ConcurrentQueue<MultiplayerProtocolCodec.WorldEntityDeleteMessage>();
+        private static readonly ConcurrentQueue<MultiplayerProtocolCodec.WorldZoneUpdateMessage> IncomingZones =
+            new ConcurrentQueue<MultiplayerProtocolCodec.WorldZoneUpdateMessage>();
 
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.CameraSyncMessage> OutgoingCameras =
             new ConcurrentQueue<MultiplayerProtocolCodec.CameraSyncMessage>();
         private static readonly ConcurrentQueue<MultiplayerProtocolCodec.CameraSyncMessage> IncomingCameras =
             new ConcurrentQueue<MultiplayerProtocolCodec.CameraSyncMessage>();
 
+        private static readonly ConcurrentQueue<MultiplayerProtocolCodec.MapPingMessage> OutgoingPings =
+            new ConcurrentQueue<MultiplayerProtocolCodec.MapPingMessage>();
+
         private static readonly object StateSync = new object();
         private static volatile bool _hasActiveVisitors;
         private static volatile bool _isVisitingRemoteCity;
+        private static volatile bool _coopBuildEnabled;
         private static string _visitingHostPlayer = string.Empty;
         private static string _localPlayerName = "City";
 
@@ -59,6 +77,12 @@ namespace MultiSkyLineII
         {
             get => _isVisitingRemoteCity;
             set => _isVisitingRemoteCity = value;
+        }
+
+        public static bool CoopBuildEnabled
+        {
+            get => _coopBuildEnabled;
+            set => _coopBuildEnabled = value;
         }
 
         public static string VisitingHostPlayer
@@ -76,18 +100,23 @@ namespace MultiSkyLineII
         public static long SyncedObjectsAdded { get; private set; }
         public static long SyncedNetsAdded { get; private set; }
         public static long SyncedDeletions { get; private set; }
+        public static long SyncedZonesUpdated { get; private set; }
 
         internal static void EnqueueIncomingObjectAdd(MultiplayerProtocolCodec.WorldObjectAddMessage msg) => IncomingObjects.Enqueue(msg);
         internal static void EnqueueIncomingNetAdd(MultiplayerProtocolCodec.WorldNetAddMessage msg) => IncomingNets.Enqueue(msg);
         internal static void EnqueueIncomingDelete(MultiplayerProtocolCodec.WorldEntityDeleteMessage msg) => IncomingDeletes.Enqueue(msg);
+        internal static void EnqueueIncomingZoneUpdate(MultiplayerProtocolCodec.WorldZoneUpdateMessage msg) => IncomingZones.Enqueue(msg);
         internal static void EnqueueIncomingCamera(MultiplayerProtocolCodec.CameraSyncMessage msg) => IncomingCameras.Enqueue(msg);
 
         internal static bool TryDequeueOutgoingObjectAdd(out MultiplayerProtocolCodec.WorldObjectAddMessage msg) => OutgoingObjects.TryDequeue(out msg);
         internal static bool TryDequeueOutgoingNetAdd(out MultiplayerProtocolCodec.WorldNetAddMessage msg) => OutgoingNets.TryDequeue(out msg);
         internal static bool TryDequeueOutgoingDelete(out MultiplayerProtocolCodec.WorldEntityDeleteMessage msg) => OutgoingDeletes.TryDequeue(out msg);
+        internal static bool TryDequeueOutgoingZoneUpdate(out MultiplayerProtocolCodec.WorldZoneUpdateMessage msg) => OutgoingZones.TryDequeue(out msg);
         internal static bool TryDequeueOutgoingCamera(out MultiplayerProtocolCodec.CameraSyncMessage msg) => OutgoingCameras.TryDequeue(out msg);
-        internal static void EnqueueOutgoingCamera(MultiplayerProtocolCodec.CameraSyncMessage msg) => OutgoingCameras.Enqueue(msg);
+        internal static bool TryDequeueOutgoingPing(out MultiplayerProtocolCodec.MapPingMessage msg) => OutgoingPings.TryDequeue(out msg);
 
+        internal static void EnqueueOutgoingCamera(MultiplayerProtocolCodec.CameraSyncMessage msg) => OutgoingCameras.Enqueue(msg);
+        internal static void EnqueueOutgoingPing(MultiplayerProtocolCodec.MapPingMessage msg) => OutgoingPings.Enqueue(msg);
         internal static bool TryDequeueIncomingCamera(out MultiplayerProtocolCodec.CameraSyncMessage msg) => IncomingCameras.TryDequeue(out msg);
 
         public static void ResetSession()
@@ -97,6 +126,7 @@ namespace MultiSkyLineII
             SyncedObjectsAdded = 0;
             SyncedNetsAdded = 0;
             SyncedDeletions = 0;
+            SyncedZonesUpdated = 0;
             lock (StateSync)
             {
                 _visitingHostPlayer = string.Empty;
@@ -104,27 +134,37 @@ namespace MultiSkyLineII
             while (OutgoingObjects.TryDequeue(out _)) { }
             while (OutgoingNets.TryDequeue(out _)) { }
             while (OutgoingDeletes.TryDequeue(out _)) { }
+            while (OutgoingZones.TryDequeue(out _)) { }
             while (IncomingObjects.TryDequeue(out _)) { }
             while (IncomingNets.TryDequeue(out _)) { }
             while (IncomingDeletes.TryDequeue(out _)) { }
+            while (IncomingZones.TryDequeue(out _)) { }
             while (OutgoingCameras.TryDequeue(out _)) { }
             while (IncomingCameras.TryDequeue(out _)) { }
+            while (OutgoingPings.TryDequeue(out _)) { }
             RealTimeVisitOverlaySystem.Reset();
         }
 
         private PrefabSystem _prefabSystem;
+        private ZoneSystem _zoneSystem;
         private EntityQuery _createdObjectsQuery;
         private EntityQuery _createdNetsQuery;
         private EntityQuery _deletedObjectsQuery;
         private EntityQuery _deletedNetsQuery;
         private EntityQuery _allObjectsQuery;
         private EntityQuery _allNetsQuery;
+        private EntityQuery _updatedZoneBlocksQuery;
+        private EntityQuery _allZoneBlocksQuery;
+
         private readonly List<Entity> _createdDefinitionEntities = new List<Entity>();
+        private readonly List<ReplayEchoEntry> _recentReplayedPositions = new List<ReplayEchoEntry>();
+        private readonly Dictionary<long, string> _lastBlockZoneSignature = new Dictionary<long, string>();
 
         protected override void OnCreate()
         {
             base.OnCreate();
             _prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            _zoneSystem = World.GetExistingSystemManaged<ZoneSystem>();
 
             _createdObjectsQuery = GetEntityQuery(new EntityQueryDesc
             {
@@ -235,28 +275,69 @@ namespace MultiSkyLineII
                     ComponentType.ReadOnly<Game.Common.Owner>()
                 }
             });
+
+            _updatedZoneBlocksQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadOnly<Updated>(),
+                    ComponentType.ReadOnly<Game.Zones.Block>(),
+                    ComponentType.ReadOnly<Game.Zones.Cell>()
+                },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Temp>(),
+                    ComponentType.ReadOnly<Deleted>()
+                }
+            });
+
+            _allZoneBlocksQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadOnly<Game.Zones.Block>(),
+                    ComponentType.ReadWrite<Game.Zones.Cell>()
+                },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Temp>(),
+                    ComponentType.ReadOnly<Deleted>()
+                }
+            });
         }
 
         protected override void OnUpdate()
         {
             CleanupPreviousDefinitions();
+            PruneEchoPositions();
 
             if (GameManager.instance == null || GameManager.instance.gameMode != GameMode.Game)
                 return;
 
             if (_prefabSystem == null)
-            {
                 _prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            if (_zoneSystem == null)
+                _zoneSystem = World.GetExistingSystemManaged<ZoneSystem>();
+
+            var shouldCapture = (_hasActiveVisitors && !_isVisitingRemoteCity) ||
+                                (_isVisitingRemoteCity && _coopBuildEnabled);
+            var shouldReplay = _isVisitingRemoteCity ||
+                               (_hasActiveVisitors && _coopBuildEnabled);
+
+            if (shouldReplay)
+            {
+                ReplayChanges();
             }
 
-            if (_hasActiveVisitors && !_isVisitingRemoteCity)
+            if (shouldCapture)
             {
-                CaptureHostChanges();
+                var sessionKey = _isVisitingRemoteCity ? VisitingHostPlayer : LocalPlayerName;
+                CaptureChanges(sessionKey);
             }
 
-            if (_isVisitingRemoteCity)
+            if (_lastBlockZoneSignature.Count > 2000)
             {
-                ReplayVisitorChanges();
+                _lastBlockZoneSignature.Clear();
             }
         }
 
@@ -269,20 +350,54 @@ namespace MultiSkyLineII
             {
                 var entity = _createdDefinitionEntities[i];
                 if (EntityManager.Exists(entity))
-                {
                     EntityManager.DestroyEntity(entity);
-                }
             }
             _createdDefinitionEntities.Clear();
         }
 
-        private void CaptureHostChanges()
+        private void RecordReplayEcho(float3 pos)
         {
-            var hostName = LocalPlayerName;
-            CaptureCreatedObjects(hostName);
-            CaptureCreatedNets(hostName);
-            CaptureDeletedObjects(hostName);
-            CaptureDeletedNets(hostName);
+            _recentReplayedPositions.Add(new ReplayEchoEntry
+            {
+                Position = pos,
+                UntilUtc = DateTime.UtcNow.AddSeconds(2.5)
+            });
+            if (_recentReplayedPositions.Count > 256)
+            {
+                _recentReplayedPositions.RemoveAt(0);
+            }
+        }
+
+        private void PruneEchoPositions()
+        {
+            if (_recentReplayedPositions.Count == 0)
+                return;
+
+            var now = DateTime.UtcNow;
+            for (var i = _recentReplayedPositions.Count - 1; i >= 0; i--)
+            {
+                if (now >= _recentReplayedPositions[i].UntilUtc)
+                    _recentReplayedPositions.RemoveAt(i);
+            }
+        }
+
+        private bool IsNearRecentReplay(float3 pos)
+        {
+            for (var i = 0; i < _recentReplayedPositions.Count; i++)
+            {
+                if (math.distancesq(_recentReplayedPositions[i].Position, pos) <= EchoSuppressRadiusSq)
+                    return true;
+            }
+            return false;
+        }
+
+        private void CaptureChanges(string sessionHostName)
+        {
+            CaptureCreatedObjects(sessionHostName);
+            CaptureCreatedNets(sessionHostName);
+            CaptureDeletedObjects(sessionHostName);
+            CaptureDeletedNets(sessionHostName);
+            CaptureUpdatedZones(sessionHostName);
         }
 
         private void CaptureCreatedObjects(string hostName)
@@ -297,16 +412,17 @@ namespace MultiSkyLineII
                 var limit = Math.Min(entities.Length, MaxCapturePerFrame);
                 for (var i = 0; i < limit; i++)
                 {
+                    var t = transforms[i];
+                    if (IsNearRecentReplay(t.m_Position))
+                        continue;
+
                     if (!_prefabSystem.TryGetPrefab(prefabs[i].m_Prefab, out PrefabBase prefab) || prefab == null || string.IsNullOrWhiteSpace(prefab.name))
                         continue;
 
                     var elev = 0f;
                     if (EntityManager.HasComponent<Game.Objects.Elevation>(entities[i]))
-                    {
                         elev = EntityManager.GetComponentData<Game.Objects.Elevation>(entities[i]).m_Elevation;
-                    }
 
-                    var t = transforms[i];
                     OutgoingObjects.Enqueue(new MultiplayerProtocolCodec.WorldObjectAddMessage
                     {
                         HostPlayer = hostName,
@@ -337,6 +453,11 @@ namespace MultiSkyLineII
                 var limit = Math.Min(entities.Length, MaxCapturePerFrame);
                 for (var i = 0; i < limit; i++)
                 {
+                    var b = curves[i].m_Bezier;
+                    var mid = 0.125f * b.a + 0.375f * b.b + 0.375f * b.c + 0.125f * b.d;
+                    if (IsNearRecentReplay(mid))
+                        continue;
+
                     if (!_prefabSystem.TryGetPrefab(prefabs[i].m_Prefab, out PrefabBase prefab) || prefab == null || string.IsNullOrWhiteSpace(prefab.name))
                         continue;
 
@@ -349,7 +470,6 @@ namespace MultiSkyLineII
                         e1 = ev.y;
                     }
 
-                    var b = curves[i].m_Bezier;
                     OutgoingNets.Enqueue(new MultiplayerProtocolCodec.WorldNetAddMessage
                     {
                         HostPlayer = hostName,
@@ -377,10 +497,13 @@ namespace MultiSkyLineII
                 var limit = Math.Min(prefabs.Length, MaxCapturePerFrame);
                 for (var i = 0; i < limit; i++)
                 {
+                    var p = transforms[i].m_Position;
+                    if (IsNearRecentReplay(p))
+                        continue;
+
                     if (!_prefabSystem.TryGetPrefab(prefabs[i].m_Prefab, out PrefabBase prefab) || prefab == null || string.IsNullOrWhiteSpace(prefab.name))
                         continue;
 
-                    var p = transforms[i].m_Position;
                     OutgoingDeletes.Enqueue(new MultiplayerProtocolCodec.WorldEntityDeleteMessage
                     {
                         HostPlayer = hostName,
@@ -405,11 +528,14 @@ namespace MultiSkyLineII
                 var limit = Math.Min(prefabs.Length, MaxCapturePerFrame);
                 for (var i = 0; i < limit; i++)
                 {
+                    var b = curves[i].m_Bezier;
+                    var mid = 0.125f * b.a + 0.375f * b.b + 0.375f * b.c + 0.125f * b.d;
+                    if (IsNearRecentReplay(mid))
+                        continue;
+
                     if (!_prefabSystem.TryGetPrefab(prefabs[i].m_Prefab, out PrefabBase prefab) || prefab == null || string.IsNullOrWhiteSpace(prefab.name))
                         continue;
 
-                    var b = curves[i].m_Bezier;
-                    var mid = 0.125f * b.a + 0.375f * b.b + 0.375f * b.c + 0.125f * b.d;
                     OutgoingDeletes.Enqueue(new MultiplayerProtocolCodec.WorldEntityDeleteMessage
                     {
                         HostPlayer = hostName,
@@ -423,16 +549,82 @@ namespace MultiSkyLineII
             }
         }
 
-        private void ReplayVisitorChanges()
+        private void CaptureUpdatedZones(string hostName)
+        {
+            if (_zoneSystem == null || _updatedZoneBlocksQuery.IsEmptyIgnoreFilter)
+                return;
+
+            using (var entities = _updatedZoneBlocksQuery.ToEntityArray(Allocator.Temp))
+            using (var blocks = _updatedZoneBlocksQuery.ToComponentDataArray<Game.Zones.Block>(Allocator.Temp))
+            {
+                var limit = Math.Min(entities.Length, MaxZoneCapturePerFrame);
+                for (var i = 0; i < limit; i++)
+                {
+                    var block = blocks[i];
+                    if (IsNearRecentReplay(block.m_Position))
+                        continue;
+
+                    var cells = EntityManager.GetBuffer<Game.Zones.Cell>(entities[i]);
+                    if (cells.Length <= 0 || cells.Length > 256)
+                        continue;
+
+                    var palette = new List<string>();
+                    var paletteIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+                    var indices = new int[cells.Length];
+
+                    for (var c = 0; c < cells.Length; c++)
+                    {
+                        var zoneName = string.Empty;
+                        var zType = cells[c].m_Zone;
+                        if (zType.m_Index != 0)
+                        {
+                            var zPrefabEntity = _zoneSystem.GetPrefab(zType);
+                            if (zPrefabEntity != Entity.Null && _prefabSystem.TryGetPrefab(zPrefabEntity, out PrefabBase zp) && zp != null)
+                            {
+                                zoneName = zp.name ?? string.Empty;
+                            }
+                        }
+
+                        if (!paletteIndex.TryGetValue(zoneName, out var pIdx))
+                        {
+                            pIdx = palette.Count;
+                            palette.Add(zoneName);
+                            paletteIndex[zoneName] = pIdx;
+                        }
+                        indices[c] = pIdx;
+                    }
+
+                    var paletteCsv = string.Join(",", palette);
+                    var rle = EncodeRle(indices);
+                    var signature = paletteCsv + "#" + rle;
+                    var key = ((long)entities[i].Index << 32) | (uint)entities[i].Version;
+                    if (_lastBlockZoneSignature.TryGetValue(key, out var prevSig) && string.Equals(prevSig, signature, StringComparison.Ordinal))
+                        continue;
+
+                    _lastBlockZoneSignature[key] = signature;
+                    OutgoingZones.Enqueue(new MultiplayerProtocolCodec.WorldZoneUpdateMessage
+                    {
+                        HostPlayer = hostName,
+                        BlockX = block.m_Position.x,
+                        BlockY = block.m_Position.y,
+                        BlockZ = block.m_Position.z,
+                        SizeX = block.m_Size.x,
+                        SizeY = block.m_Size.y,
+                        PaletteCsv = paletteCsv,
+                        CellsRle = rle
+                    });
+                }
+            }
+        }
+
+        private void ReplayChanges()
         {
             var objCount = 0;
             while (objCount < MaxReplayPerFrame && IncomingObjects.TryDequeue(out var objMsg))
             {
                 objCount++;
                 if (TrySpawnObjectDefinition(objMsg))
-                {
                     SyncedObjectsAdded++;
-                }
             }
 
             var netCount = 0;
@@ -440,9 +632,7 @@ namespace MultiSkyLineII
             {
                 netCount++;
                 if (TrySpawnNetDefinition(netMsg))
-                {
                     SyncedNetsAdded++;
-                }
             }
 
             var delCount = 0;
@@ -450,9 +640,15 @@ namespace MultiSkyLineII
             {
                 delCount++;
                 if (TryApplyDelete(delMsg))
-                {
                     SyncedDeletions++;
-                }
+            }
+
+            var zoneCount = 0;
+            while (zoneCount < MaxZoneCapturePerFrame && IncomingZones.TryDequeue(out var zoneMsg))
+            {
+                zoneCount++;
+                if (TryApplyZoneUpdate(zoneMsg))
+                    SyncedZonesUpdated++;
             }
         }
 
@@ -487,6 +683,7 @@ namespace MultiSkyLineII
                 });
                 EntityManager.AddComponent<Updated>(defEntity);
                 _createdDefinitionEntities.Add(defEntity);
+                RecordReplayEcho(pos);
                 return true;
             }
             catch (Exception e)
@@ -510,12 +707,11 @@ namespace MultiSkyLineII
                 var b = new float3(msg.Bx, msg.By, msg.Bz);
                 var c = new float3(msg.Cx, msg.Cy, msg.Cz);
                 var d = new float3(msg.Dx, msg.Dy, msg.Dz);
+                var mid = 0.125f * a + 0.375f * b + 0.375f * c + 0.125f * d;
                 var bezier = new Bezier4x3(a, b, c, d);
                 var length = math.distance(a, b) + math.distance(b, c) + math.distance(c, d);
                 if (length <= 0.1f)
-                {
                     length = math.max(0.1f, math.distance(a, d));
-                }
 
                 var defEntity = EntityManager.CreateEntity();
                 EntityManager.AddComponentData(defEntity, new CreationDefinition
@@ -548,6 +744,7 @@ namespace MultiSkyLineII
                 });
                 EntityManager.AddComponent<Updated>(defEntity);
                 _createdDefinitionEntities.Add(defEntity);
+                RecordReplayEcho(mid);
                 return true;
             }
             catch (Exception e)
@@ -596,6 +793,7 @@ namespace MultiSkyLineII
 
                 if (best != Entity.Null && EntityManager.Exists(best) && !EntityManager.HasComponent<Deleted>(best))
                 {
+                    RecordReplayEcho(targetPos);
                     EntityManager.AddComponent<Deleted>(best);
                     if (bestEdge.m_Start != Entity.Null && EntityManager.Exists(bestEdge.m_Start) && !EntityManager.HasComponent<Deleted>(bestEdge.m_Start) && !EntityManager.HasComponent<Updated>(bestEdge.m_Start))
                         EntityManager.AddComponent<Updated>(bestEdge.m_Start);
@@ -636,33 +834,184 @@ namespace MultiSkyLineII
 
                 if (best != Entity.Null && EntityManager.Exists(best) && !EntityManager.HasComponent<Deleted>(best))
                 {
+                    RecordReplayEcho(targetPos);
                     EntityManager.AddComponent<Deleted>(best);
                     return true;
                 }
                 return false;
             }
         }
+
+        private bool TryApplyZoneUpdate(MultiplayerProtocolCodec.WorldZoneUpdateMessage msg)
+        {
+            if (_allZoneBlocksQuery.IsEmptyIgnoreFilter || string.IsNullOrEmpty(msg.CellsRle))
+                return false;
+
+            var paletteNames = (msg.PaletteCsv ?? string.Empty).Split(',');
+            var resolvedZones = new ZoneType[paletteNames.Length];
+            for (var p = 0; p < paletteNames.Length; p++)
+            {
+                var zName = paletteNames[p];
+                if (string.IsNullOrEmpty(zName))
+                {
+                    resolvedZones[p] = ZoneType.None;
+                    continue;
+                }
+
+                var pid = new PrefabID("ZonePrefab", zName);
+                if (_prefabSystem.TryGetPrefab(pid, out PrefabBase zp) && zp != null &&
+                    _prefabSystem.TryGetEntity(zp, out var zpEntity) &&
+                    EntityManager.HasComponent<ZoneData>(zpEntity))
+                {
+                    resolvedZones[p] = EntityManager.GetComponentData<ZoneData>(zpEntity).m_ZoneType;
+                }
+                else
+                {
+                    resolvedZones[p] = ZoneType.None;
+                }
+            }
+
+            var cellIndices = DecodeRle(msg.CellsRle);
+            var targetPos = new float3(msg.BlockX, msg.BlockY, msg.BlockZ);
+            Entity best = Entity.Null;
+            var bestDistSq = 2.0f * 2.0f;
+
+            using (var entities = _allZoneBlocksQuery.ToEntityArray(Allocator.Temp))
+            using (var blocks = _allZoneBlocksQuery.ToComponentDataArray<Game.Zones.Block>(Allocator.Temp))
+            {
+                for (var i = 0; i < entities.Length; i++)
+                {
+                    var b = blocks[i];
+                    if (b.m_Size.x != msg.SizeX || b.m_Size.y != msg.SizeY)
+                        continue;
+
+                    var distSq = math.distancesq(b.m_Position, targetPos);
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        best = entities[i];
+                    }
+                }
+            }
+
+            if (best == Entity.Null || !EntityManager.Exists(best))
+                return false;
+
+            var buffer = EntityManager.GetBuffer<Game.Zones.Cell>(best);
+            var count = Math.Min(buffer.Length, cellIndices.Count);
+            for (var c = 0; c < count; c++)
+            {
+                var pIdx = cellIndices[c];
+                var cell = buffer[c];
+                cell.m_Zone = (pIdx >= 0 && pIdx < resolvedZones.Length) ? resolvedZones[pIdx] : ZoneType.None;
+                buffer[c] = cell;
+            }
+
+            RecordReplayEcho(targetPos);
+            if (!EntityManager.HasComponent<Updated>(best))
+                EntityManager.AddComponent<Updated>(best);
+            return true;
+        }
+
+        private static string EncodeRle(int[] values)
+        {
+            if (values == null || values.Length == 0)
+                return string.Empty;
+
+            var sb = new StringBuilder();
+            var cur = values[0];
+            var run = 1;
+            for (var i = 1; i < values.Length; i++)
+            {
+                if (values[i] == cur)
+                {
+                    run++;
+                }
+                else
+                {
+                    if (sb.Length > 0) sb.Append(',');
+                    sb.Append(cur).Append('x').Append(run);
+                    cur = values[i];
+                    run = 1;
+                }
+            }
+            if (sb.Length > 0) sb.Append(',');
+            sb.Append(cur).Append('x').Append(run);
+            return sb.ToString();
+        }
+
+        private static List<int> DecodeRle(string rle)
+        {
+            var result = new List<int>();
+            if (string.IsNullOrWhiteSpace(rle))
+                return result;
+
+            var tokens = rle.Split(',');
+            for (var i = 0; i < tokens.Length; i++)
+            {
+                var sep = tokens[i].IndexOf('x');
+                if (sep <= 0)
+                    continue;
+
+                if (int.TryParse(tokens[i].Substring(0, sep), out var val) &&
+                    int.TryParse(tokens[i].Substring(sep + 1), out var run) &&
+                    run > 0 && run <= 256)
+                {
+                    for (var r = 0; r < run && result.Count < 256; r++)
+                        result.Add(val);
+                }
+            }
+            return result;
+        }
     }
 
     public sealed partial class RealTimeVisitOverlaySystem : GameSystemBase
     {
+        private static readonly object PingSync = new object();
         public static bool FollowHostCamera { get; set; }
         public static bool JumpToHostRequested { get; set; }
+        public static bool SendPingRequested { get; set; }
+        public static bool JumpToPingRequested { get; set; }
         public static bool HasHostCamera { get; private set; }
         public static float3 HostPivot { get; private set; }
         public static float3 HostCameraPos { get; private set; }
         public static float2 HostAngle { get; private set; }
         public static float HostZoom { get; private set; }
 
+        public static float3 ActivePingPos { get; private set; }
+        public static string ActivePingLabel { get; private set; } = string.Empty;
+        public static string ActivePingSender { get; private set; } = string.Empty;
+        public static DateTime ActivePingUntilUtc { get; private set; } = DateTime.MinValue;
+        public static bool HasActivePing => DateTime.UtcNow < ActivePingUntilUtc;
+
+        public static void SetIncomingPing(float3 pos, string sender, string label)
+        {
+            lock (PingSync)
+            {
+                ActivePingPos = pos;
+                ActivePingSender = sender ?? string.Empty;
+                ActivePingLabel = label ?? "Ping";
+                ActivePingUntilUtc = DateTime.UtcNow.AddSeconds(15);
+            }
+        }
+
         public static void Reset()
         {
             FollowHostCamera = false;
             JumpToHostRequested = false;
+            SendPingRequested = false;
+            JumpToPingRequested = false;
             HasHostCamera = false;
             HostPivot = float3.zero;
             HostCameraPos = float3.zero;
             HostAngle = float2.zero;
             HostZoom = 0f;
+            lock (PingSync)
+            {
+                ActivePingUntilUtc = DateTime.MinValue;
+                ActivePingLabel = string.Empty;
+                ActivePingSender = string.Empty;
+            }
         }
 
         private OverlayRenderSystem _overlayRenderSystem;
@@ -683,8 +1032,40 @@ namespace MultiSkyLineII
                 return;
 
             if (_simulationSystem == null)
-            {
                 _simulationSystem = World.GetExistingSystemManaged<SimulationSystem>();
+
+            // Handle local request to send a 3D map ping at the current camera pivot
+            if (SendPingRequested)
+            {
+                SendPingRequested = false;
+                if (CameraController.TryGet(out var pingCam) && pingCam != null)
+                {
+                    var p = new float3(pingCam.pivot.x, pingCam.pivot.y, pingCam.pivot.z);
+                    var sender = RealTimeCityVisitSystem.LocalPlayerName;
+                    var targetHost = RealTimeCityVisitSystem.IsVisitingRemoteCity
+                        ? RealTimeCityVisitSystem.VisitingHostPlayer
+                        : sender;
+                    var label = $"{sender} pin";
+                    SetIncomingPing(p, sender, label);
+                    RealTimeCityVisitSystem.EnqueueOutgoingPing(new MultiplayerProtocolCodec.MapPingMessage
+                    {
+                        SenderPlayer = sender,
+                        TargetHost = targetHost,
+                        X = p.x,
+                        Y = p.y,
+                        Z = p.z,
+                        Label = label
+                    });
+                }
+            }
+
+            if (JumpToPingRequested)
+            {
+                JumpToPingRequested = false;
+                if (HasActivePing && CameraController.TryGet(out var jpCam) && jpCam != null)
+                {
+                    jpCam.pivot = new Vector3(ActivePingPos.x, ActivePingPos.y, ActivePingPos.z);
+                }
             }
 
             // Host broadcasts live camera + sim speed every 220ms while visited
@@ -714,66 +1095,81 @@ namespace MultiSkyLineII
                 }
             }
 
-            if (!RealTimeCityVisitSystem.IsVisitingRemoteCity)
+            if (RealTimeCityVisitSystem.IsVisitingRemoteCity)
+            {
+                MultiplayerProtocolCodec.CameraSyncMessage latestCam = default;
+                var gotCam = false;
+                while (RealTimeCityVisitSystem.TryDequeueIncomingCamera(out var camMsg))
+                {
+                    latestCam = camMsg;
+                    gotCam = true;
+                }
+
+                if (gotCam)
+                {
+                    HostPivot = new float3(latestCam.PivotX, latestCam.PivotY, latestCam.PivotZ);
+                    HostCameraPos = new float3(latestCam.PosX, latestCam.PosY, latestCam.PosZ);
+                    HostAngle = new float2(latestCam.AngleX, latestCam.AngleY);
+                    HostZoom = latestCam.Zoom;
+                    HasHostCamera = true;
+
+                    var desiredSpeed = latestCam.IsPaused ? 0f : (float)Math.Max(1, latestCam.SimSpeed);
+                    if (_simulationSystem != null && Math.Abs(desiredSpeed - _lastSyncedHostSpeed) > 0.01f)
+                    {
+                        _lastSyncedHostSpeed = desiredSpeed;
+                        _simulationSystem.selectedSpeed = desiredSpeed;
+                    }
+                }
+
+                if (HasHostCamera && CameraController.TryGet(out var visitorCam) && visitorCam != null)
+                {
+                    if (JumpToHostRequested)
+                    {
+                        visitorCam.pivot = new Vector3(HostPivot.x, HostPivot.y, HostPivot.z);
+                        visitorCam.angle = HostAngle;
+                        visitorCam.zoom = HostZoom;
+                        JumpToHostRequested = false;
+                    }
+                    else if (FollowHostCamera)
+                    {
+                        var dt = Mathf.Clamp01(UnityEngine.Time.unscaledDeltaTime * 5.5f);
+                        visitorCam.pivot = Vector3.Lerp(visitorCam.pivot, new Vector3(HostPivot.x, HostPivot.y, HostPivot.z), dt);
+                        visitorCam.angle = CameraController.LerpAngle(visitorCam.angle, HostAngle, dt);
+                        visitorCam.zoom = Mathf.Lerp(visitorCam.zoom, HostZoom, dt);
+                    }
+                }
+            }
+
+            var drawHostBeacon = RealTimeCityVisitSystem.IsVisitingRemoteCity && HasHostCamera;
+            var drawPingBeacon = HasActivePing;
+            if (!drawHostBeacon && !drawPingBeacon)
                 return;
 
-            // Drain incoming camera updates keeping the latest
-            MultiplayerProtocolCodec.CameraSyncMessage latestCam = default;
-            var gotCam = false;
-            while (RealTimeCityVisitSystem.TryDequeueIncomingCamera(out var camMsg))
-            {
-                latestCam = camMsg;
-                gotCam = true;
-            }
-
-            if (gotCam)
-            {
-                HostPivot = new float3(latestCam.PivotX, latestCam.PivotY, latestCam.PivotZ);
-                HostCameraPos = new float3(latestCam.PosX, latestCam.PosY, latestCam.PosZ);
-                HostAngle = new float2(latestCam.AngleX, latestCam.AngleY);
-                HostZoom = latestCam.Zoom;
-                HasHostCamera = true;
-
-                var desiredSpeed = latestCam.IsPaused ? 0f : (float)Math.Max(1, latestCam.SimSpeed);
-                if (_simulationSystem != null && Math.Abs(desiredSpeed - _lastSyncedHostSpeed) > 0.01f)
-                {
-                    _lastSyncedHostSpeed = desiredSpeed;
-                    _simulationSystem.selectedSpeed = desiredSpeed;
-                }
-            }
-
-            if (!HasHostCamera)
-                return;
-
-            if (CameraController.TryGet(out var visitorCam) && visitorCam != null)
-            {
-                if (JumpToHostRequested)
-                {
-                    visitorCam.pivot = new Vector3(HostPivot.x, HostPivot.y, HostPivot.z);
-                    visitorCam.angle = HostAngle;
-                    visitorCam.zoom = HostZoom;
-                    JumpToHostRequested = false;
-                }
-                else if (FollowHostCamera)
-                {
-                    var dt = Mathf.Clamp01(UnityEngine.Time.unscaledDeltaTime * 5.5f);
-                    visitorCam.pivot = Vector3.Lerp(visitorCam.pivot, new Vector3(HostPivot.x, HostPivot.y, HostPivot.z), dt);
-                    visitorCam.angle = CameraController.LerpAngle(visitorCam.angle, HostAngle, dt);
-                    visitorCam.zoom = Mathf.Lerp(visitorCam.zoom, HostZoom, dt);
-                }
-            }
-
-            // Render glowing 3D Host Camera Beacon
             var buffer = _overlayRenderSystem.GetBuffer(out var deps);
             deps.Complete();
 
-            var outerColor = new UnityEngine.Color(0.22f, 0.86f, 1.0f, 0.92f);
-            var innerColor = new UnityEngine.Color(1.0f, 0.85f, 0.25f, 0.95f);
-            var beamColor = new UnityEngine.Color(0.22f, 0.86f, 1.0f, 0.78f);
+            if (drawHostBeacon)
+            {
+                var outerColor = new UnityEngine.Color(0.22f, 0.86f, 1.0f, 0.92f);
+                var innerColor = new UnityEngine.Color(1.0f, 0.85f, 0.25f, 0.95f);
+                var beamColor = new UnityEngine.Color(0.22f, 0.86f, 1.0f, 0.78f);
 
-            buffer.DrawCircle(outerColor, HostPivot + new float3(0f, 2f, 0f), 28f);
-            buffer.DrawCircle(innerColor, HostPivot + new float3(0f, 2.5f, 0f), 10f);
-            buffer.DrawLine(beamColor, new Line3.Segment(HostPivot, HostPivot + new float3(0f, 120f, 0f)), 2.5f, true);
+                buffer.DrawCircle(outerColor, HostPivot + new float3(0f, 2f, 0f), 28f);
+                buffer.DrawCircle(innerColor, HostPivot + new float3(0f, 2.5f, 0f), 10f);
+                buffer.DrawLine(beamColor, new Line3.Segment(HostPivot, HostPivot + new float3(0f, 120f, 0f)), 2.5f, true);
+            }
+
+            if (drawPingBeacon)
+            {
+                var pulse = 0.65f + 0.35f * Mathf.Sin(UnityEngine.Time.unscaledTime * 6f);
+                var pingOuter = new UnityEngine.Color(1.0f, 0.28f, 0.72f, 0.92f * pulse);
+                var pingInner = new UnityEngine.Color(1.0f, 0.88f, 0.22f, 0.95f);
+                var pingBeam = new UnityEngine.Color(1.0f, 0.28f, 0.72f, 0.82f);
+
+                buffer.DrawCircle(pingOuter, ActivePingPos + new float3(0f, 3f, 0f), 38f);
+                buffer.DrawCircle(pingInner, ActivePingPos + new float3(0f, 3.5f, 0f), 22f);
+                buffer.DrawLine(pingBeam, new Line3.Segment(ActivePingPos, ActivePingPos + new float3(0f, 180f, 0f)), 3.2f, true);
+            }
 
             _overlayRenderSystem.AddBufferWriter(default);
         }

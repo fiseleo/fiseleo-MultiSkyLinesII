@@ -2,9 +2,9 @@
   <img src="Properties/Thumbnail.png" alt="MultiSkyLines II logo" />
 </p>
 
-# MS2 - MultiSkyLines II Continued (v1.60 · CS2 1.7)
+# MS2 - MultiSkyLines II Continued (v1.70 · CS2 1.7)
 
-A real-time multiplayer resource trading, **cross-city road traffic**, chat, and **real-time 3D city visiting** mod for **Cities: Skylines II 1.7.0f1** (Unity 2022.3.62f2, Entities 1.3.10).
+A real-time multiplayer resource trading, **multi-modal cross-city transit**, **UPnP auto port-forwarding**, **mod synchronization**, chat, and **real-time 3D co-op city visiting** mod for **Cities: Skylines II 1.7.0f1** (Unity 2022.3.62f2, Entities 1.3.10).
 
 - **Paradox Mods**: [MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)
 
@@ -12,31 +12,28 @@ A real-time multiplayer resource trading, **cross-city road traffic**, chat, and
 
 ---
 
-## What's New in v1.60
+## What's New in v1.70
 
-- **Cross-City Road Bridge (`CrossCityRoadBridgeSystem` & `CrossCityRoadOverlaySystem`)**:
-  - Automatically detects highway outside connections in both cities and displays a **`Road (N)`** border indicator pill.
-  - Bridges real outgoing passenger cars and cargo trucks across borders (`ROADFLOW`) so vehicles drive out of one city and arrive at the partner city's highway outside connection.
-  - Labels connected highways (`MS2 Hwy <-> Partner`) and newly arrived cross-city vehicles (`MS2 <- City`).
-  - Adds a **Cross-City Road Link** HUD card with live **Sent / Arrived** counts, **Road Bridge ON/OFF**, **Send Test Convoy**, and emerald 3D portal rings when the HUD is open.
-  - Configurable via **Options → MS2 - Multiplayer → Cross-City Road Bridge**.
-- **Real-Time 3D City Visit & Live Stream (`RealTimeCityVisitSystem` & `RealTimeVisitOverlaySystem`)**:
-  - **Live Stream Mode** inside `View City` continuously streams a friend's live city viewport without leaving your own city (with reusable capture textures to avoid per-frame allocations).
-  - **Enter Live 3D Visit** auto-backs up your city (`MS2_ReturnBackup`), loads your friend's city, freezes your own city's stats for contracts while visiting, and streams **new buildings/objects**, **new roads**, **bulldozed entities**, **simulation speed**, and a glowing **3D Host Camera Beacon** in real time.
-  - Adds **Follow Host Camera**, **Jump to Host**, and one-click **Return to My City** controls.
-- **Protocol & Test Coverage**: Added backward-compatible `STATE`/`LIST` road border fields plus `ROADFLOW`, `VISITJOIN`/`VISITLEAVE`, `CAMSYNC`, `WORLDOBJ`, `WORLDNET`, and `WORLDDEL` codec tests and UI regression checks.
+- **Mod Synchronization (`Mods` Tab)**:
+  - Exchanges active Paradox Mods playset (`PdxSdkPlatform.GetModsInActivePlaysetAsync`) and loaded local code mods (`MODLIST`).
+  - Compares host vs. local mods with `ModSyncComparer`, displaying `Mods OK` or missing count right in the HUD header.
+  - One-click **Sync Missing Mods** calls `SubscribeAll` + `EnableModInActivePlayset`, plus per-mod **Open PDX** and **Copy List** buttons.
+- **Multi-Modal Cross-City Transit & Trade Revenue**:
+  - Extends cross-city bridging from **Road** (cars & trucks) to **Train**, **Ship**, and **Air** outside connections (`ROADFLOW` modes `0–3`).
+  - Credits balanced cross-city trade revenue (`$15/car`, `$45/truck`, `$180/train`, `$260/ship`, `$320/plane`, capped at `$5,000/min`) directly to your city treasury.
+- **Real-Time 3D Visit Collaboration**:
+  - **Zoning Sync (`WORLDZONE`)** with compact palette + RLE encoding.
+  - **3D Map Ping (`MAPPIN`)** pulsing magenta-gold beacon with one-click **Go to Ping**.
+  - **Optional Co-op Build (`COOPSTATE`)** allowing visitors to build roads, buildings, and zones in the host's city with 2.5s echo suppression to prevent feedback loops.
+- **Auto UPnP Port Forwarding (`UpnpPortMapper`)**:
+  - Automatically discovers UPnP routers via SSDP, maps TCP `25565`, retrieves the public WAN IP, shows a **Copy WAN** button in the HUD, and unmaps cleanly on stop.
+- **Upgraded `MockClient`**:
+  - Supports multi-modal border states, automatic `MODLIST`, and interactive commands: `convoy [cars] [trucks] [mode:0..3]`, `visitjoin`, `visitleave`, `pingmap`, and `mods`.
 
-### Earlier Highlights (v1.50)
-- **Paradox Mods Localization Fix**: Loads `en-US`, `fr-FR`, and `zh-HANT` directly from the active Paradox Mods install directory (`.cache/Mods/pdx_mods/174115_*/Localization/`).
-- **Performance Fix**: Removed periodic assembly-scanning garbage reflection fallback that caused 150–230ms frame hitches.
-- **Garbage / Waste Processing Contracts**: All 4 city utilities are now tradable (`Electricity`, `Fresh Water`, `Sewage`, and `Garbage`).
-- **Room Password Protection (`AUTH`)**, **Host LAN IP & One-Click Copy**, **In-Game Chat Tab**, **City Snapshots & 3D Visits**, and store screenshots.
-
-### Earlier Highlights (v1.48)
-- Fixed CS2 1.7 UI module banner (`Cities: Skylines II UI Module`) and `hasCSS` export so `MultiSkyLinesII.mjs` mounts cleanly.
-- Added `MultiplayerUtilityTransferSystem` running before `ElectricityFlowSystem` with baseline reconciliation across buildings and connected flow edges.
-- Configured `MS2 Exchange Hub` as a zero-upkeep `PowerPlant` (removing `Battery`) for imported electricity.
-- Multi-client `HostClientSession` management (>2 players), reconnect settlement replay protection, seller proposal withdrawal, signed surplus validation, and host-to-client `NOTICE` feedback.
+### Earlier Highlights (v1.48 – v1.60)
+- **v1.60**: Cross-City Road Bridge (`CrossCityRoadBridgeSystem`, 3D portal rings, custom labels) & Real-Time 3D City Visit (auto-backup, camera beacon, Follow Host, Live Stream).
+- **v1.50**: Paradox Mods localization fix (`en-US`, `fr-FR`, `zh-HANT`), Garbage/Waste contracts, Room Password (`AUTH`), Copy LAN IP, Chat tab, and store screenshots.
+- **v1.48**: CS2 1.7 UI module banner & `hasCSS` fix, baseline-reconciled `MultiplayerUtilityTransferSystem`, zero-upkeep `MS2 Exchange Hub`, and multi-client `HostClientSession`.
 
 ---
 
@@ -44,48 +41,24 @@ A real-time multiplayer resource trading, **cross-city road traffic**, chat, and
 
 1. Subscribe to **[MultiSkyLines II Continued (ID: 174115)](https://mods.paradoxplaza.com/mods/174115/Windows)** on Paradox Mods.
    > **Note:** Do **not** subscribe to the outdated `#135482` release or run a duplicate local copy in `Mods\MultiSkyLinesII` at the same time.
-2. Launch Cities: Skylines II, open **Options → MS2 - Multiplayer**, enable networking, choose **Host** or **Client**, set your player name, and optionally configure a **Room Password**, **Cross-City Road Bridge**, **Allow City Snapshots & Visits**, and language (**English / Français / 繁體中文**).
-3. Keep TCP port `25565` open for remote clients (Hosts can click **Copy IP** directly in the HUD).
-4. Load a city and press **`F8`** or click the top-right **`MS2`** button.
-5. For **Cross-City Road Bridge**, ensure both cities have at least one highway outside connection.
-6. For **Real-Time 3D Visit**, click **Visit 3D City** on a connected player; once downloaded, click **Enter Live 3D Visit**. Your city is auto-backed up so you can click **Return to My City** anytime.
+2. Launch Cities: Skylines II, open **Options → MS2 - Multiplayer**, enable networking, choose **Host** or **Client**, set your player name, and optionally configure **Room Password**, **Auto UPnP**, **Allow Co-op Build**, **Cross-City Road Bridge**, **Flag Mod Mismatches**, and language (**English / Français / 繁體中文**).
+3. Load a city and press **`F8`** or click the top-right **`MS2`** button.
+4. Open the **Mods** tab to verify or sync your active playset with the host.
 
 ---
 
-## Build
-
-### Prerequisites
-- .NET SDK installed and .NET 6.0 runtime (for `ModPostProcessor`)
-- Cities: Skylines II modding toolchain configured (`CSII_*` User environment variables)
-- Node.js >= 18 and npm (for building the UI module)
-
-### Compile & Deploy (Release)
-```powershell
-dotnet build MultiSkyLinesII.csproj -c Release -nologo
-```
-
-### Publish a New Version to Paradox Mods
-```powershell
-dotnet publish MultiSkyLinesII.csproj -c Release -p:PublishProfile=PublishNewVersion -nologo
-```
-
-### Mock Client (for local testing)
-```powershell
-dotnet build Tools\MockClient\MockClient.csproj -c Release -nologo
-dotnet Tools\MockClient\bin\Release\net8.0\MockClient.dll 127.0.0.1 25565 TestCity [roomPassword]
-```
-
----
-
-## Tests
+## Build & Tests
 
 ```powershell
 dotnet test tests\MultiSkyLineII.Tests\MultiSkyLineII.Tests.csproj -nologo
 npm test --prefix UI
+dotnet build Tools\MockClient\MockClient.csproj -c Release -nologo
+dotnet build MultiSkyLinesII.csproj -c Release -nologo
+dotnet publish MultiSkyLinesII.csproj -c Release -p:PublishProfile=PublishNewVersion -nologo
 ```
 
 ---
 
 ## Credits
 - Original mod and repository: [apavarino/MultiSkyLinesII](https://github.com/apavarino/MultiSkyLinesII) by **E3GE**.
-- CS2 1.7 continuation and v1.48–v1.60 features: [fiseleo/fiseleo-MultiSkyLinesII](https://github.com/fiseleo/fiseleo-MultiSkyLinesII).
+- CS2 1.7 continuation and v1.48–v1.70 features: [fiseleo/fiseleo-MultiSkyLinesII](https://github.com/fiseleo/fiseleo-MultiSkyLinesII).

@@ -1,6 +1,6 @@
-- Add **Cross-City Road Bridge** (`CrossCityRoadBridgeSystem` and `CrossCityRoadOverlaySystem`): detects highway outside connections on both cities and forwards real cars and cargo trucks between cities with live Sent/Arrived counters, custom border labels, incoming vehicle tags, 3D portal rings, and a **Send Test Convoy** button
-- Add **Real-Time 3D City Visit** (`RealTimeCityVisitSystem` and `RealTimeVisitOverlaySystem`): syncs newly built buildings/objects, new roads, bulldozed entities, simulation speed, and a live 3D host camera beacon in real time while visiting a friend's city
-- Add **Follow Host Camera**, **Jump to Host**, automatic pre-visit backup (`MS2_ReturnBackup`), frozen own-city stats during visits, and one-click **Return to My City**
-- Add **Live Stream** continuous viewport mode inside `View City` with reusable capture textures (no per-frame texture allocation)
-- Add `Road (N)` border pill in the Players tab and full `en-US` / `fr-FR` / `zh-HANT` localization for all new features
-- Add `RoadBridgeEnabled` option in Mod Settings
+- Add **Multi-Modal Cross-City Transit** (Road, Train, Ship, and Air) with balanced cross-city **Trade Revenue** credited to your city treasury
+- Add **Real-Time 3D Visit Collaboration**: live **Zoning Sync** (`WORLDZONE`), **3D Map Ping** beacons (`MAPPIN`), and optional **Co-op Build** (`COOPSTATE`) with echo suppression
+- Add **Auto UPnP Port Forwarding** (`UpnpPortMapper`) with automatic router discovery, port mapping on Host start, cleanup on stop, and a **Copy WAN** button in the HUD
+- Add **Mod Synchronization** (`Mods` tab, `ModSyncService`, `ModSyncComparer`): exchanges active Paradox Mods playset and local mods, detects missing mods and version mismatches, and provides one-click **Sync Missing Mods** (`SubscribeAll` and enable)
+- Upgrade `Tools/MockClient` for v1.70 testing (multi-modal borders, `MODLIST`, `convoy`, `visitjoin`, `visitleave`, `pingmap`, `mods`)
+- Add full `en-US`, `fr-FR`, and `zh-HANT` localization and unit/UI regression tests for all v1.70 features

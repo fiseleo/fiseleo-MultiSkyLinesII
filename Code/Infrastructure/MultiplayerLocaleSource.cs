@@ -48,6 +48,15 @@ namespace MultiSkyLineII
             AddOption(settings, nameof(MultiplayerSettings.RoadBridgeEnabled),
                 T("option.road_bridge.label", "Cross-City Road Bridge"),
                 T("option.road_bridge.desc", "Connect highway outside connections with linked cities so real vehicles drive between cities."));
+            AddOption(settings, nameof(MultiplayerSettings.AutoUpnpPortForward),
+                T("option.auto_upnp.label", "Auto UPnP Port Forwarding"),
+                T("option.auto_upnp.desc", "Automatically ask your router to forward the TCP port via UPnP when hosting."));
+            AddOption(settings, nameof(MultiplayerSettings.CoopBuildEnabled),
+                T("option.coop_build.label", "Allow Co-op Build"),
+                T("option.coop_build.desc", "Allow visitors in Live 3D Visit mode to build roads, buildings, and zones in your city."));
+            AddOption(settings, nameof(MultiplayerSettings.RequireMatchingMods),
+                T("option.require_mods.label", "Flag Mod Mismatches"),
+                T("option.require_mods.desc", "Warn prominently when a player's active mod list differs from the host."));
 
             _entries["Assets.NAME[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.name", "MS2 Exchange Hub");
             _entries["Assets.DESCRIPTION[BuildingPrefab:MS2 Exchange Hub]"] = T("asset.exchange_hub.desc", "Energy exchange hub used by MultiSkyLineII contracts.");
